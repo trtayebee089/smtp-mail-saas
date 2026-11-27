@@ -1,0 +1,143 @@
+# Handover: MailInfra (MVP 1)
+
+> **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
+> Read this first on a new device. The details are in `README.md` and `docs/`.
+
+_Last updated: 2026-11-27 · branch `mvp1/milestone-1` · last commit M7 (`8e26ad7`)_
+
+---
+
+## 1. What this is
+
+MailInfra is an internal control panel for our own email infrastructure. It provisions, verifies and monitors sending mailboxes (the Maildoso cohort and our own mail server), runs permission-based campaigns with enforced limits, measures deliverability, and connects domains' DNS.
+
+**Priority order (agreed):** Infrastructure → Mailbox provisioning → Internal campaign usage → Measurement → Scaling → SaaS.
+**The SaaS layer** (multi-tenant, billing, onboarding) is deliberately **on hold until the pilot gives a Go verdict.** Ask before starting it.
+
+## 2. Status by milestone
+
+| # | Milestone | Status | Doc |
+|---|---|---|---|
+| M1 | Mailbox provisioning foundation and admin panel | ✅ done | `docs/M1_STATUS.md` |
+| M2 | Sending engine, campaign API, bounce handling | ✅ done | `docs/M2_STATUS.md` |
+| M3 | Pilot measurement, seed placement, go/no-go report | ✅ done | `docs/M3_STATUS.md` |
+| M4 | Cloudflare DNS automation, DKIM, reputation, bulk allocation | ✅ done | `docs/M4_STATUS.md` |
+| M5 | Own mail server (Postfix, Dovecot, OpenDKIM) with deployment check | ✅ done | `docs/M5_STATUS.md` |
+| M6 | Pilot readiness: go-live checklist, warm-up ramp, import preview, production deploy | ✅ done | `docs/M6_STATUS.md`, `docs/DEPLOY_PANEL.md` |
+| M7 | Automatic DNS connection, DNS record manager, Instantly/Smartlead export | ✅ done | `docs/M7_STATUS.md`, `docs/DNS_CONNECT.md` |
+
+**Tests:** `npm test` runs 118 tests, all passing at `8e26ad7`.
+
+## 3. Set up on a new device
+
+Prerequisites:
+- **Node 20+** (developed on Node 24);
+- **Docker** with Compose;
+- **Git**.
+
+```powershell
+git clone https://github.com/trtayebee089/smtp-mail-saas.git
+cd smtp-mail-saas
+git checkout mvp1/milestone-1
+npm install
+docker compose -p mailinfra up -d            # Postgres :54329, Redis :63799 (+ GreenMail for tests)
+Copy-Item .env.example .env
+npm run keys:generate -w apps/api            # paste the output into CREDENTIAL_KEYS in .env
+npm run migrate
+npm run admin:create -w apps/api -- --email you@company.com --name "Your Name"
+```
+
+> **`.env` is not in git, on purpose.** A fresh device gets fresh keys and an empty database. To move existing dev data, copy the old `.env` (especially `CREDENTIAL_KEYS`) and a Postgres dump **privately**, never through git. Without the same `CREDENTIAL_KEYS`, stored mailbox passwords can't be decrypted.
+
+Run each in its own terminal:
+
+```powershell
+npm run dev:api        # http://localhost:4100
+npm run dev:worker     # queues: provisioning, sending, DNS, warm-up, tool push
+npm run dev:web        # http://localhost:5180 (panel, hot reload)
+```
+
+Optional, all local only:
+- `npm run sandbox:smtp -w apps/api`: a fake SMTP server on `127.0.0.1:2587`. Set `SMTP_PROBE_ALLOW_INVALID_CERTS=true` in `.env`.
+- `docker compose -p mailinfra --profile mta up -d --build mailserver`: our own mail server. It uses ports 12525, 12587, 12143 and 12993, and relays everything to GreenMail.
+- `.claude/launch.json` defines the `api` and `web` preview servers for Claude Code.
+
+Checks:
+
+```powershell
+npm test               # uses the mailinfra_test / mailserver_test databases, never dev data
+npm run typecheck
+npm run build
+```
+
+## 4. Repository map
+
+```
+apps/api/src
+  routes/        HTTP routes (index, sending, pilot, scale, golive, connect)
+  services/      business logic (provisioning, mailboxes, sending, dnsAutomation, domainConnect, toolExport, warmup, readiness…)
+  lib/           vault (AES-256-GCM), smtpProbe, dnsHealth, cloudflare + dnsProviders/, nsDetect, domainConnect, sendingTools, mtaCheck
+  providers/     mailbox provider adapters: manual, maildoso, dovecot_sql
+  queue/         BullMQ queues + worker
+  db/migrations  001…007 SQL (applied in order, transactional)
+  cli/           create-admin, keys, rotate, mta-check, dkim export, domainconnect-setup
+apps/api/test    vitest suites (unit, API, sending, pilot, scale, golive, connect, mta, adapters)
+apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css)
+infra/mailserver Postfix/Dovecot/OpenDKIM container
+deploy/          production compose, Caddyfile, .env.production.example
+docs/            plan, milestone status, deploy guides
+```
+
+## 5. Rules that must not be broken (from the brief)
+
+- No destructive changes to existing email services, DNS, domains, mailboxes or production campaigns without approval. Never interrupt Maildoso.
+- **Never write DNS automatically.** Writes need an owner to enable them on the account, plus an approved plan or a confirmed edit, and every write is logged and can be rolled back. Never overwrite existing SPF, DKIM or DMARC: SPF is merged.
+- **Never expose SMTP passwords** in tables, logs, API responses, the browser console or **CSV exports**. Credentials are encrypted at rest. The Instantly and Smartlead push sends them server to server only.
+- No rotation or switching to dodge provider limits, no filter evasion, no fake engagement, no sending to opted-out recipients. Permission-based campaigns only.
+- If a provider API or credential is missing, build the adapter and document the blocker. **Never simulate success** or show fake metrics.
+- Maildoso account creation uses paid quota, so it stays behind `allowCreate=false` unless explicitly approved.
+- Tests use only `*_test` databases, because the dev mail container serves `mailserver_dev`.
+- Commit only when asked. End commit messages with the `Co-Authored-By` line used in history.
+
+## 6. Blocked on real access (not code)
+
+1. Maildoso: API credentials and base URL, which their OpenAPI spec doesn't give.
+2. Seed inbox accounts for placement tests.
+3. Public DNS and HTTPS hostnames for the panel and the unsubscribe host, so Let's Encrypt can be verified for real.
+4. A mail host with port 25 open and control of reverse DNS (PTR).
+5. A Spamhaus DQS key, or our own resolver.
+6. Real DNS API accounts (Cloudflare, GoDaddy, DigitalOcean, Porkbun). These adapters are tested only against fakes built from the providers' docs.
+7. Domain Connect: each DNS provider must onboard our template first. The steps are in `docs/DNS_CONNECT.md`.
+8. Instantly and Smartlead API keys, for a first live push (try one mailbox first).
+
+## 7. Next steps
+
+1. Deploy the panel (`docs/DEPLOY_PANEL.md`) and the mail server (`docs/mailserver/DEPLOY.md`).
+2. Work through **Go-live checklist** in the panel until it says *Ready*:
+   - import the Maildoso CSV, previewing first;
+   - provision our own cohort and start its warm-up;
+   - add seed inboxes, the DQS key and the opt-out list.
+3. Run the pilot using the M3 run-book. Then decide Go or No-go, and only after a Go, scale and start the SaaS layer.
+
+---
+
+## Change log
+
+Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-11-27: Handover file and GitHub
+- Added this `HandOver.md`.
+- Added the GitHub remote `origin` (https://github.com/trtayebee089/smtp-mail-saas) and pushed branch `mvp1/milestone-1`.
+
+### 2026-11-27: M7 automatic DNS connection, DNS management, sending-tool export (`8e26ad7`)
+- **DNS host detection:** the host is read from each domain's nameservers. **Detect & link all** links domains to the API account that holds their zone. New adapters: GoDaddy v3, DigitalOcean and Porkbun, alongside Cloudflare.
+- **Domain Connect:** discovery, signed apply links, and the return page checked against public DNS, plus a setup CLI (`npm run domainconnect:setup`).
+- **DNS record manager:** with guards against mistakes, confirmation for mail records, and rollback that now covers deletes.
+- **Push to Instantly and Smartlead:** through their APIs, without passwords in any file. The tools' CSV layouts are exported with empty password columns.
+- **Migration:** `007_connect.sql`. 17 new tests, 118 in total.
+
+### 2026-11-27: M6 pilot readiness (`5d4b110`)
+- Go-live checklist, a health-gated warm-up ramp, the CSV import preview, and production deployment (Docker plus Caddy, with the panel host IP-allowlisted). 101 tests.
+
+### 2026-11-27: M1–M5 (`7dfbb92` … `9170789`)
+- Provisioning foundation, sending engine, pilot measurement, DNS automation, reputation, and our own mail server. See each `docs/Mx_STATUS.md`.
