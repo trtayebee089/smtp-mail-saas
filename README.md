@@ -67,4 +67,10 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | POST | `/api/v1/inbound/raw` | Ingest a raw DSN or ARF report |
 | GET/POST | `/u/:token` | Public unsubscribe page and RFC 8058 one-click |
 
-Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md).
+| GET/POST | `/api/pilot/seeds`, `/api/pilot/seeds/:id/check` | Seed inboxes (IMAP, read-only) |
+| GET/POST | `/api/pilot/placement-tests`, `…/:id/check`, `…/:id/cancel` | Inbox-placement tests and results |
+| GET | `/api/pilot/report`, `/api/pilot/report.md`, `/api/pilot/report.csv?level=mailbox\|domain` | Pilot report, go/no-go checks and scaling projection |
+
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md).
+
+The GreenMail container in `docker-compose.yml` is a dev/test IMAP+SMTP server; the pilot integration tests use it and are skipped when it isn't running.

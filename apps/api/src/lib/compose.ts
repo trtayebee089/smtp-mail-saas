@@ -32,6 +32,8 @@ export type ComposeInput = {
   /** Campaign messages must have these; test messages to authorized recipients may omit them. */
   unsubscribeUrl?: string | null;
   physicalAddress?: string | null;
+  /** Additional headers (e.g. X-MI-Seed-Token for placement tests). */
+  extraHeaders?: Record<string, string>;
 };
 
 export function composeMessage(c: ComposeInput): Mail.Options {
@@ -39,7 +41,7 @@ export function composeMessage(c: ComposeInput): Mail.Options {
   const vars = { email: c.to.address, name: c.to.name ?? '', ...c.vars };
   let text = renderText(c.text, vars);
   let html = c.html ? renderHtml(c.html, vars) : undefined;
-  const headers: Record<string, string> = { 'X-MI-Message-Id': c.messageId };
+  const headers: Record<string, string> = { ...(c.extraHeaders ?? {}), 'X-MI-Message-Id': c.messageId };
   if (c.unsubscribeUrl) {
     headers['List-Unsubscribe'] = `<${c.unsubscribeUrl}>`;
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';

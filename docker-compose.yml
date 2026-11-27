@@ -24,6 +24,16 @@ services:
     volumes:
       - redisdata:/data
 
+  # Dev/test only: a throwaway IMAP + SMTP server (any login is accepted) used to test IMAP bounce polling
+  # and seed-inbox placement checks without touching real mailboxes.
+  greenmail:
+    image: greenmail/standalone:2.0.1
+    environment:
+      GREENMAIL_OPTS: "-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled -Dgreenmail.verbose=false"
+    ports:
+      - "127.0.0.1:13025:3025"
+      - "127.0.0.1:13143:3143"
+
 volumes:
   pgdata:
   redisdata:

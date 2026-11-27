@@ -54,6 +54,18 @@ const schema = z.object({
   MAILBOX_PAUSE_AFTER_REJECTIONS: z.coerce.number().int().min(1).default(3),
   BOUNCE_POLLING_ENABLED: z.string().default('false').transform((v) => v === 'true'),
   BOUNCE_POLL_MINUTES: z.coerce.number().int().min(1).default(15),
+  // ---- Pilot go/no-go thresholds (M3) ----
+  PILOT_MIN_AUTH_SUCCESS: z.coerce.number().min(0).max(1).default(0.98),
+  PILOT_MAX_HARD_BOUNCE: z.coerce.number().min(0).max(1).default(0.02),
+  PILOT_MAX_COMPLAINT: z.coerce.number().min(0).max(1).default(0.001),
+  PILOT_MAX_REJECTION: z.coerce.number().min(0).max(1).default(0.02),
+  PILOT_MIN_INBOX: z.coerce.number().min(0).max(1).default(0.8),
+  PILOT_MIN_DMARC_PASS: z.coerce.number().min(0).max(1).default(0.95),
+  PILOT_MIN_READINESS: z.coerce.number().min(0).max(100).default(80),
+  PILOT_MIN_SENT_SAMPLE: z.coerce.number().int().min(1).default(200),
+  PILOT_MIN_PLACEMENT_SAMPLE: z.coerce.number().int().min(1).default(30),
+  PILOT_MIN_AUTH_SAMPLE: z.coerce.number().int().min(1).default(20),
+  PILOT_PARITY_POINTS: z.coerce.number().min(0).max(100).default(5),
   DNS_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(360),
 });
 

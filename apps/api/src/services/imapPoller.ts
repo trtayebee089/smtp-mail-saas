@@ -1,5 +1,4 @@
-import { ImapFlow } from 'imapflow';
-import { config } from '../config.js';
+import { imapClient } from '../lib/imap.js';
 import { getPool, one, q } from '../db/pool.js';
 import { reveal } from '../lib/vault.js';
 import { ingestRawReport } from './inbound.js';
@@ -18,11 +17,7 @@ export async function pollMailboxForReports(mailboxId: string) {
   const m = await one(`SELECT id, org_id, email, smtp_username, imap_host, imap_port, credential_id FROM mailboxes WHERE id=$1`, [mailboxId]);
   if (!m?.imap_host || !m.imap_port || !m.credential_id) return { skipped: 'no IMAP settings or credential' };
   const state = (await one(`SELECT * FROM mailbox_imap_state WHERE mailbox_id=$1`, [mailboxId])) ?? { uid_validity: null, last_uid: 0 };
-  const client = new ImapFlow({
-    host: m.imap_host, port: m.imap_port, secure: m.imap_port === 993, logger: false,
-    auth: { user: m.smtp_username || m.email, pass: await reveal(db, m.credential_id) },
-    tls: { rejectUnauthorized: !(config.SMTP_PROBE_ALLOW_INVALID_CERTS && !config.isProd) },
-  });
+  const client = imapClient({ host: m.imap_host, port: m.imap_port, user: m.smtp_username || m.email, pass: await reveal(db, m.credential_id) });
   let found = 0, scanned = 0, lastUid = Number(state.last_uid);
   try {
     await client.connect();

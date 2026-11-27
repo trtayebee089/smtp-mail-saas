@@ -9,7 +9,8 @@ import { testMailbox } from '../services/mailboxes.js';
 import { runProvisioningJob } from '../services/provisioning.js';
 import { processMessage } from '../services/sending.js';
 import { pollMailboxForReports } from '../services/imapPoller.js';
-import { closeQueues, enqueueDnsCheck, enqueueMessages, enqueueProvisioning, queue, QUEUE_NAMES, redis } from './queues.js';
+import { checkPlacement } from '../services/placement.js';
+import { closeQueues, enqueueDnsCheck, enqueueMessages, enqueuePlacementCheck, enqueueProvisioning, queue, QUEUE_NAMES, redis } from './queues.js';
 
 /**
  * Worker process. Run one or many (horizontal scaling): BullMQ distributes jobs, the limiter is global
@@ -91,11 +92,21 @@ export function startWorkers() {
     { connection: redis(), concurrency: 3 },
   );
 
-  for (const w of [provisioning, tests, dns, send, bounces]) {
+  const placement = new Worker(
+    QUEUE_NAMES.placement,
+    async (job: Job) => {
+      const r = await checkPlacement(job.data.testId);
+      if (!r.done) await enqueuePlacementCheck(job.data.testId, 2 * 60_000); // re-check every 2 minutes until resolved or timed out
+      return r;
+    },
+    { connection: redis(), concurrency: 2 },
+  );
+
+  for (const w of [provisioning, tests, dns, send, bounces, placement]) {
     w.on('failed', (job, err) => log('job failed', { queue: w.name, id: job?.id, err: err.message }));
     w.on('error', (err) => log('worker error', { queue: w.name, err: err.message }));
   }
-  return [provisioning, tests, dns, send, bounces];
+  return [provisioning, tests, dns, send, bounces, placement];
 }
 
 /**

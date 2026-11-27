@@ -11,6 +11,7 @@ const Provisioning = lazy(() => import('./pages/Provisioning'));
 const Providers = lazy(() => import('./pages/Providers'));
 const Suppressions = lazy(() => import('./pages/Suppressions'));
 const Campaigns = lazy(() => import('./pages/Campaigns'));
+const Pilot = lazy(() => import('./pages/Pilot'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
 
@@ -30,6 +31,7 @@ const NAV = [
   { to: '/providers', label: 'Providers & SMTP', icon: Icon.server, title: 'Providers & SMTP', crumb: 'Provider adapters, SMTP defaults and limits' },
   { section: 'Sending' },
   { to: '/campaigns', label: 'Campaigns', icon: Icon.play, title: 'Campaigns', crumb: 'Permission-based sending with enforced limits' },
+  { to: '/pilot', label: 'Pilot & placement', icon: Icon.gauge, title: 'Pilot & placement', crumb: 'Seed inbox placement, go/no-go checks and scaling' },
   { section: 'Compliance' },
   { to: '/suppressions', label: 'Suppressions', icon: Icon.ban, title: 'Suppression list', crumb: 'Unsubscribes, hard bounces and complaints' },
   { to: '/activity', label: 'Activity log', icon: Icon.list, title: 'Activity log', crumb: 'Audit trail of sensitive operations' },
@@ -121,6 +123,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <Route path="/provisioning" element={<Provisioning />} />
               <Route path="/providers" element={<Providers />} />
               <Route path="/campaigns" element={<Campaigns />} />
+              <Route path="/pilot" element={<Pilot />} />
               <Route path="/suppressions" element={<Suppressions />} />
               <Route path="/activity" element={<Activity />} />
               <Route path="/settings" element={<Settings />} />

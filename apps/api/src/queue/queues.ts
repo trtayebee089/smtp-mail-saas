@@ -8,6 +8,7 @@ export const QUEUE_NAMES = {
   dns: 'dns-checks',
   send: 'send',
   bounces: 'bounce-poll',
+  placement: 'placement-check',
 } as const;
 
 let connection: Redis | null = null;
@@ -69,6 +70,10 @@ export async function enqueueMessages(list: Array<{ id: string; attempt: number;
       opts: { jobId: `msg-${m.id}-${m.at.getTime()}-${nonce}`, delay: Math.max(0, m.at.getTime() - Date.now()), attempts: 1 },
     })));
   }
+}
+
+export async function enqueuePlacementCheck(testId: string, delayMs: number) {
+  await queue(QUEUE_NAMES.placement).add('check', { testId }, { jobId: `placement-${testId}-${Date.now() + delayMs}`, delay: delayMs, attempts: 1 });
 }
 
 export async function queueCounts() {

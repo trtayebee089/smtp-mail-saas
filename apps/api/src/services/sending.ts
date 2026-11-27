@@ -397,7 +397,15 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
   // Compose
   const vars: Record<string, string> = { ...(msg.variables ?? {}) };
   let mail;
-  if (msg.kind === 'test') {
+  if (msg.kind === 'seed') {
+    // Inbox-placement probe to one of OUR seed inboxes. Mirrors real campaign mail (unsubscribe + footer) when requested.
+    const meta = msg.meta ?? {};
+    const url = meta.includeUnsubscribe ? unsubscribeUrl(signUnsubscribe({ o: msg.org_id, e: msg.recipient, c: null, m: msg.id })) : null;
+    if (url) vars.unsubscribe_url = url;
+    mail = composeMessage({ messageId: msg.id, from: { name: meta.fromName ?? mb.email, address: mb.email }, to: { address: msg.recipient },
+      subject: msg.subject, text: msg.text_body, vars, unsubscribeUrl: url, physicalAddress: meta.physicalAddress ?? null,
+      extraHeaders: { 'X-MI-Seed-Token': String(meta.seedToken ?? '') } });
+  } else if (msg.kind === 'test') {
     mail = composeMessage({ messageId: msg.id, from: { name: mb.first_name ? `${mb.first_name} ${mb.last_name ?? ''}`.trim() : mb.email, address: mb.email },
       to: { address: msg.recipient }, subject: msg.subject, text: msg.text_body, vars });
   } else {
