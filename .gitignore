@@ -6,3 +6,4 @@ dist/
 *.log
 coverage/
 .claude/settings.local.json
+.mta/

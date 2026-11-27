@@ -16,7 +16,8 @@
     "keys:rotate": "tsx src/cli/rotate-credentials.ts",
     "test": "vitest run",
     "sandbox:smtp": "tsx src/cli/dev-smtp-sandbox.ts",
-    "dkim:export": "tsx src/cli/export-opendkim.ts"
+    "dkim:export": "tsx src/cli/export-opendkim.ts",
+    "mta:check": "tsx src/cli/mta-check.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",
@@ -40,6 +41,7 @@
     "@types/nodemailer": "^6.4.24",
     "@types/pg": "^8.11.10",
     "@types/smtp-server": "^3.5.10",
+    "mailauth": "^4.8.6",
     "selfsigned": "^2.4.1",
     "smtp-server": "^3.13.6",
     "tsx": "^4.19.2",

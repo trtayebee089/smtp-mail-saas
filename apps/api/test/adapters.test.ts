@@ -80,6 +80,7 @@ describe('Dovecot SQL adapter (against a real Postgres mail-server schema)', () 
   const url = process.env.MAILSERVER_TEST_DB_URL!;
   let adapter: DovecotSqlAdapter;
   beforeAll(async () => {
+    if (!/_test(\?|$)/.test(url)) throw new Error(`Refusing to drop mail tables in non-test database: ${url}`);
     const c = new pg.Client({ connectionString: url });
     await c.connect();
     await c.query('DROP TABLE IF EXISTS mail_users; DROP TABLE IF EXISTS mail_domains;');

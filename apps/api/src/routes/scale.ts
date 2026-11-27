@@ -8,6 +8,7 @@ import * as alloc from '../services/allocation.js';
 import * as dkim from '../services/dkim.js';
 import * as dns from '../services/dnsAutomation.js';
 import * as rep from '../services/reputation.js';
+import { runServerCheck } from '../services/mailServer.js';
 
 const actor = (req: FastifyRequest) => req.actor!;
 const uuid = z.string().uuid();
@@ -30,6 +31,9 @@ export async function registerScaleRoutes(app: FastifyInstance) {
     await dns.setDnsWrites(actor(req), idParam.parse(req.params).id, z.object({ allow: z.boolean() }).parse(req.body).allow);
     return { ok: true };
   });
+
+  // ---- Own mail server deployment check (targets come from the saved provider config only) ----
+  app.post('/api/providers/:id/server-check', admin, async (req) => runServerCheck(actor(req), idParam.parse(req.params).id));
 
   // ---- Domain DNS automation ----
   app.post('/api/domains/:id/dns-link', admin, async (req) => {

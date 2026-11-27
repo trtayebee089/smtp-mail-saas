@@ -1,0 +1,6 @@
+driver = pgsql
+connect = host=${DB_HOST} port=${DB_PORT} dbname=${DB_NAME} user=${DB_USER} password=${DB_PASSWORD}
+default_pass_scheme = BLF-CRYPT
+password_query = SELECT u.email AS user, u.password_hash AS password FROM mail_users u JOIN mail_domains d ON d.domain = u.domain WHERE u.email = '%u' AND u.active AND d.active
+user_query = SELECT 'maildir:/var/vmail/%d/%n' AS mail, 5000 AS uid, 5000 AS gid, '*:storage=' || u.quota_mb || 'M' AS quota_rule FROM mail_users u JOIN mail_domains d ON d.domain = u.domain WHERE u.email = '%u' AND u.active AND d.active
+iterate_query = SELECT email AS user FROM mail_users WHERE active

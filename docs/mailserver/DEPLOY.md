@@ -1,0 +1,125 @@
+# Deploying our own mail server
+
+The image in [infra/mailserver](../../infra/mailserver) is Postfix + Dovecot + OpenDKIM, configured entirely from environment variables. It is the target of the panel's `dovecot_sql` provider. Mailboxes are rows in a Postgres database ([mailserver-schema.sql](mailserver-schema.sql)) that the panel writes and the mail server reads.
+
+The same image runs locally under the `mta` compose profile and is tested end to end there (see [M5_STATUS.md](../M5_STATUS.md)). This page covers what changes in production.
+
+## What the server does, and refuses to do
+
+| Port | Role | Rules |
+|---|---|---|
+| 25 | Inbound MX for our domains (replies, bounces, DMARC reports) | Accepts mail **only for our own domains**. Never relays. AUTH is not offered. STARTTLS is offered. |
+| 587 | Authenticated submission (the panel's sending engine) | STARTTLS is **required** before AUTH. Unauthenticated mail is refused. A mailbox may only send **as its own address** (`reject_sender_login_mismatch`). |
+| 993 / 143 | IMAP for bounce polling and seed checks | TLS required. |
+
+- Outbound mail from authenticated users is DKIM-signed with the keys exported from the panel's vault.
+- If OpenDKIM is unreachable, mail is **deferred (4xx), never sent unsigned** (`MILTER_DEFAULT_ACTION=tempfail`).
+- Received headers are left intact; nothing hides the sending infrastructure.
+- Per-mailbox and per-domain sending quotas are enforced by the panel. Postfix adds connection rate limits and an AUTH rate limit against password guessing.
+
+## 1. Before you start (blockers from the audit, §4A)
+
+- **A host where outbound port 25 is open.** Most clouds block it by default. Hetzner, OVH and similar unblock it on request; AWS needs a removal request.
+- **Static IPv4 with PTR control.** One or two IPs are enough for the pilot; a /24 is only needed at scale.
+- **A hostname** such as `mail1.example.com`: an A record pointing to the IP, and a PTR record from the IP back to that name (forward-confirmed reverse DNS).
+- **A Postgres database** for the mail-server schema, reachable from the mail server and from the panel over a private network (WireGuard, VPC or an SSH tunnel). **Never expose it publicly.**
+
+## 2. Database
+
+```sql
+CREATE DATABASE mailserver;
+\c mailserver
+\i docs/mailserver/mailserver-schema.sql
+\i docs/mailserver/roles.sql      -- after replacing the passwords
+```
+
+- The mail server connects as `mail_reader`, which has read-only access.
+- The panel's provider secret is the `mailinfra_provisioner` URL, which can select, insert and update. It cannot delete.
+
+## 3. TLS certificate
+
+Use Let's Encrypt for the mail hostname, for example `certbot certonly --standalone -d mail1.example.com`, with port 80 open during issuance (or use a DNS-01 challenge). Mount the certificate read-only. After each renewal, restart the container so Postfix and Dovecot reload it. A certbot deploy hook can run `docker compose restart mailserver`.
+
+The container **refuses to start without a certificate** unless `ALLOW_SELF_SIGNED=true`, which is for development only.
+
+## 4. Run it
+
+Example `docker-compose.yml` on the mail host:
+
+```yaml
+services:
+  mailserver:
+    image: mailinfra-mailserver:latest      # build: docker build -f infra/mailserver/Dockerfile -t mailinfra-mailserver .
+    restart: unless-stopped
+    hostname: mail1.example.com
+    environment:
+      MAIL_HOSTNAME: mail1.example.com       # must equal the PTR of the sending IP
+      DB_HOST: 10.0.0.5                      # private address of the mail-server database
+      DB_NAME: mailserver
+      DB_USER: mail_reader
+      DB_PASSWORD: ${MAIL_READER_PASSWORD}
+      TLS_CERT: /etc/letsencrypt/live/mail1.example.com/fullchain.pem
+      TLS_KEY: /etc/letsencrypt/live/mail1.example.com/privkey.pem
+      # RELAYHOST is left empty in production: deliver directly.
+    ports: ["25:25", "587:587", "993:993"]
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /srv/mailserver/dkim:/dkim:ro
+      - /srv/mailserver/vmail:/var/vmail     # back this up
+```
+
+Open ports 25, 587 and 993 in the firewall. Keep 143 and the database port closed.
+
+## 5. DKIM keys
+
+1. In the panel, generate a key per domain (domain drawer → **DKIM keys**) and publish the TXT record. Use **DNS automation** for Cloudflare domains, or add it by hand.
+2. Export the private keys to the mail host:
+
+   ```
+   npm run dkim:export -w apps/api -- --out /srv/mailserver/dkim
+   ```
+
+   This needs the panel database and `CREDENTIAL_KEYS`. Run it on the panel host and copy the output over SSH, or run it on the mail host if that host is trusted with the vault keys. The files are written with mode 600; keep them that way.
+3. The container notices changes in `/dkim` within about 5 seconds and reloads OpenDKIM in place, with no window where mail is refused. Several exports can live in subdirectories of `/dkim`; they are merged.
+
+## 6. Verify before any real send
+
+```
+npm run mta:check -w apps/api -- --host mail1.example.com --ip 203.0.113.10
+```
+
+Then in the panel:
+1. Add a **Self-hosted Postfix + Dovecot** provider:
+   - SMTP: `mail1.example.com:587` with STARTTLS;
+   - IMAP: `:993`;
+   - server hostname: `mail1.example.com`;
+   - auth timeout: 30000 ms (see the operational notes);
+   - expected MX, SPF include and DKIM selector for your domains.
+2. Set the provider secret to the provisioner URL.
+3. Add the sending IP on the **Reputation** page, linked to this provider, with the expected PTR.
+4. Press **Health check** (database connection), then **Run check** (server check). It must say **ready**.
+
+The check opens connections and walks the SMTP dialogue only up to `RCPT TO`. It never sends a message.
+
+| Check | Must be |
+|---|---|
+| Not an open relay | **pass**: unauthenticated mail to a foreign domain is refused |
+| Unauthenticated submission refused | pass |
+| AUTH only after TLS (25 and 587) | pass |
+| TLS certificate on 587 | pass (trusted, covers the hostname) |
+| Reverse DNS | pass (PTR = hostname and forward-confirmed) |
+
+## 7. Then, and only then
+
+1. Point a few pilot domains at this provider. Their MX, SPF and DKIM come from the provider's expected-DNS settings.
+2. Provision a small cohort.
+3. Run the placement tests from the [M3 run-book](../M3_STATUS.md), comparing against the Maildoso cohort.
+4. Warm up slowly with the panel's per-mailbox and per-domain limits.
+5. Scale only after the pilot's go/no-go report says **Go**.
+
+## Operational notes
+
+- **Dovecot slows logins after failed passwords.** The delay applies per client IP and reaches about 15 seconds. The panel's sending engine connects from one IP, so a single mailbox with a wrong stored password slows logins for all of them. The sending engine's auth timeout must stay above about 20 seconds, and the cause should be fixed rather than retried.
+- **Inbound spam filtering is not included.** These mailboxes mostly receive replies and bounces. If they become reachable by the public, add rspamd before relying on them.
+- **No IP rotation.** Each mailbox sends through this server's IP(s) as configured. Binding domains to dedicated IPs is a deliberate later step, not a way around provider limits.
+- **Logs** go to the container's stdout (`docker logs mailserver`): Postfix delivery status, OpenDKIM signing and Dovecot logins.

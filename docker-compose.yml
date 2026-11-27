@@ -34,6 +34,40 @@ services:
       - "127.0.0.1:13025:3025"
       - "127.0.0.1:13143:3143"
 
+  # Our own mail server (Postfix + Dovecot + OpenDKIM), the target of the dovecot_sql provider.
+  # Started only with the "mta" profile:  docker compose -p mailinfra --profile mta up -d --build
+  # Dev settings: self-signed TLS, schema applied to mailserver_dev, and ALL outbound mail is relayed to
+  # GreenMail so nothing can reach the internet. Production setup: docs/mailserver/DEPLOY.md.
+  mailserver:
+    profiles: ["mta"]
+    build:
+      context: .
+      dockerfile: infra/mailserver/Dockerfile
+    hostname: mx.mailinfra.test
+    environment:
+      MAIL_HOSTNAME: mx.mailinfra.test
+      DB_HOST: postgres
+      DB_NAME: mailserver_dev
+      DB_USER: mailinfra
+      DB_PASSWORD: mailinfra_dev
+      APPLY_SCHEMA: "true"
+      ALLOW_SELF_SIGNED: "true"
+      RELAYHOST: "[greenmail]:3025"
+    ports:
+      - "127.0.0.1:12525:25"
+      - "127.0.0.1:12587:587"
+      - "127.0.0.1:12143:143"
+      - "127.0.0.1:12993:993"
+    volumes:
+      - ./.mta/dkim:/dkim:ro
+      - vmail:/var/vmail
+    depends_on:
+      postgres:
+        condition: service_healthy
+      greenmail:
+        condition: service_started
+
 volumes:
   pgdata:
   redisdata:
+  vmail:

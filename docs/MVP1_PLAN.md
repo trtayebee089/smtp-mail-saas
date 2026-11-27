@@ -30,6 +30,7 @@ _Based on `MAILDOSO_AUDIT.md` and `SMTP_SaaS_Starter_Report.pdf` (2026-11-19 / 2
 2. **M2: sending and campaign API.** Send queue, per-mailbox and per-domain throttles, temp-failure retry with a cap, suppression enforcement, List-Unsubscribe and one-click unsubscribe, the internal `/api/v1/send` and campaign status endpoints, and an IMAP bounce poller.
 3. **M3: pilot and measurement.** Import the 300 Maildoso mailboxes, test them all, run consent-based test sends to seed boxes, and compare placement for Maildoso against own-infra.
 4. **M4: scale.** Cloudflare DNS writes (authorized), the own MTA cohort, a capacity-driven scaling report, then the multi-tenant SaaS layer. `org_id` is already on every table.
+5. **M5: own mail server.** Postfix + Dovecot + OpenDKIM as code, tested end to end locally, with a deployment check (open relay, TLS, AUTH, PTR) and a production run-book. The multi-tenant SaaS layer stays deferred until the pilot says Go.
 
 ## 4. Things to keep straight
 

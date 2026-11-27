@@ -75,7 +75,12 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET/POST | `/api/domains/:id/dkim` | DKIM keys (public parts only; private keys via `npm run dkim:export` on the mail server) |
 | GET | `/api/reputation` · POST `/api/reputation/check` | Blocklist, PTR and listing events |
 | POST | `/api/provisioning/allocation/plan` · `/apply` | Spread real identities across domains with free capacity |
+| POST | `/api/providers/:id/server-check` | Deployment check of our own mail server: open relay, TLS, AUTH, PTR (never sends) |
 
-Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md).
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md).
+
+### Own mail server (Milestone 5)
+
+`docker compose -p mailinfra --profile mta up -d --build` starts our Postfix + Dovecot + OpenDKIM server ([infra/mailserver](infra/mailserver)) with MX on `127.0.0.1:12525`, submission on `:12587` and IMAP on `:12993`. In dev it uses a self-signed certificate, serves the `mailserver_dev` database, and relays **all** outbound mail to GreenMail, so nothing leaves the machine. Point a *Self-hosted Postfix + Dovecot* provider at it and use **Run check** on the Providers page, or `npm run mta:check -w apps/api -- --host <host>`. Production deployment: [docs/mailserver/DEPLOY.md](docs/mailserver/DEPLOY.md).
 
 The GreenMail container in `docker-compose.yml` is a dev/test IMAP+SMTP server; the pilot integration tests use it and are skipped when it isn't running.

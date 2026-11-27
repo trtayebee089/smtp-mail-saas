@@ -2,7 +2,8 @@
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL ??= 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailinfra_test';
 process.env.TEST_DATABASE_URL ??= 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailinfra_test';
-process.env.MAILSERVER_TEST_DB_URL ??= 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailserver_dev';
+// Separate from mailserver_dev, which the dev mail-server container serves (the adapter test drops its tables).
+process.env.MAILSERVER_TEST_DB_URL ??= 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailserver_test';
 // Separate Redis logical DB so tests never touch dev queues.
 process.env.REDIS_URL = 'redis://127.0.0.1:63799/15';
 // Fixed test-only keys (two versions so rotation can be tested).

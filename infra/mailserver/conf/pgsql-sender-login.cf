@@ -1,0 +1,5 @@
+hosts = ${DB_HOST}:${DB_PORT}
+user = ${DB_USER}
+password = ${DB_PASSWORD}
+dbname = ${DB_NAME}
+query = SELECT email FROM mail_users WHERE email = '%s' AND active

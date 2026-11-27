@@ -7,5 +7,7 @@ export default async function setup() {
   const c = new pg.Client({ connectionString: url });
   await c.connect();
   await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  // Scratch database for the dovecot_sql adapter test (it drops and recreates the mail tables).
+  if (!(await c.query(`SELECT 1 FROM pg_database WHERE datname='mailserver_test'`)).rowCount) await c.query('CREATE DATABASE mailserver_test');
   await c.end();
 }

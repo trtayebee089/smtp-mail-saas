@@ -50,6 +50,16 @@ function validateKindConfig(kind: string, cfg: Record<string, any>) {
     }
     out.passwordScheme = 'BLF-CRYPT';
     if (cfg.quotaMb != null) out.quotaMb = Math.max(1, Math.min(102400, Number(cfg.quotaMb) || 1024));
+    // Used by the deployment check: the FQDN the server presents (banner/cert/PTR) and the inbound MX port.
+    if (cfg.mailHostname != null && cfg.mailHostname !== '') {
+      if (!isValidHostname(String(cfg.mailHostname))) throw badRequest('config.mailHostname must be a hostname');
+      out.mailHostname = String(cfg.mailHostname).toLowerCase();
+    }
+    if (cfg.mxPort != null && cfg.mxPort !== '') {
+      const p = Number(cfg.mxPort);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) throw badRequest('config.mxPort must be a port number');
+      out.mxPort = p;
+    }
   }
   return out;
 }

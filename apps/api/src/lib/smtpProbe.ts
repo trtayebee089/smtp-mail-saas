@@ -42,7 +42,7 @@ export type ProbeResult = {
 
 type Reply = { code: number; text: string };
 
-class SmtpConn {
+export class SmtpConn {
   private buf = '';
   private waiters: Array<(r: Reply | Error) => void> = [];
   private pending: Reply[] = [];
@@ -116,7 +116,7 @@ class SmtpConn {
   }
 }
 
-function connectPlain(host: string, port: number, timeoutMs: number): Promise<net.Socket> {
+export function connectPlain(host: string, port: number, timeoutMs: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
     const t = setTimeout(() => { s.destroy(); reject(new Error(`TCP connect timed out after ${timeoutMs}ms`)); }, timeoutMs);
@@ -125,7 +125,7 @@ function connectPlain(host: string, port: number, timeoutMs: number): Promise<ne
   });
 }
 
-function connectTls(opts: tls.ConnectionOptions, timeoutMs: number): Promise<tls.TLSSocket> {
+export function connectTls(opts: tls.ConnectionOptions, timeoutMs: number): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
     const s = tls.connect(opts);
     const t = setTimeout(() => { s.destroy(); reject(new Error(`TLS handshake timed out after ${timeoutMs}ms`)); }, timeoutMs);
@@ -135,14 +135,14 @@ function connectTls(opts: tls.ConnectionOptions, timeoutMs: number): Promise<tls
 }
 
 /** SNI must be a hostname, never an IP literal (RFC 6066). */
-const sni = (host: string) => (net.isIP(host) ? undefined : host);
+export const sni = (host: string) => (net.isIP(host) ? undefined : host);
 
 function tlsSummary(s: tls.TLSSocket): string {
   const cipher = s.getCipher();
   return `${s.getProtocol() ?? 'TLS'} ${cipher?.name ?? ''}`.trim();
 }
 
-function parseAuthMechs(ehlo: string): string[] {
+export function parseAuthMechs(ehlo: string): string[] {
   const line = ehlo.split('\n').find((l) => /^250[ -]AUTH[ =]/i.test(l));
   return line ? line.slice(9).trim().toUpperCase().split(/\s+/) : [];
 }

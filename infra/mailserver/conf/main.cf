@@ -1,0 +1,63 @@
+# Rendered by entrypoint.sh: ${VARS} come from the environment, $postfix_vars are left for Postfix.
+compatibility_level = 3.6
+myhostname = ${MAIL_HOSTNAME}
+myorigin = $myhostname
+mydestination = localhost
+mynetworks = 127.0.0.0/8
+inet_interfaces = all
+inet_protocols = ipv4
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+message_size_limit = 26214400
+alias_maps =
+alias_database =
+
+# ---- Virtual mailboxes (read from the mail-server database) ----
+virtual_mailbox_domains = pgsql:/etc/postfix/pgsql-domains.cf
+virtual_mailbox_maps = pgsql:/etc/postfix/pgsql-users.cf
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+
+# ---- TLS ----
+smtpd_tls_cert_file = ${TLS_CERT}
+smtpd_tls_key_file = ${TLS_KEY}
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+smtpd_tls_loglevel = 1
+smtp_tls_security_level = may
+smtp_tls_protocols = !SSLv2, !SSLv3
+smtp_tls_loglevel = 1
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+relayhost = ${RELAYHOST}
+
+# ---- Authentication: enabled on the submission port only (see entrypoint.sh / master.cf) ----
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = no
+# An authenticated user may only send as their own address (no spoofing other senders).
+smtpd_sender_login_maps = pgsql:/etc/postfix/pgsql-sender-login.cf
+
+# ---- Port 25: accept mail for our own domains only, never relay ----
+smtpd_helo_restrictions = permit_mynetworks, reject_invalid_helo_hostname, reject_non_fqdn_helo_hostname
+smtpd_sender_restrictions = reject_non_fqdn_sender
+smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, permit_mynetworks, reject_unauth_destination, reject_unknown_recipient_domain
+smtpd_data_restrictions = reject_unauth_pipelining
+
+# ---- Abuse limits (connection level; per-mailbox sending quotas are enforced by the panel) ----
+anvil_rate_time_unit = 60s
+smtpd_client_connection_rate_limit = 60
+smtpd_client_auth_rate_limit = 20
+smtpd_error_sleep_time = 2s
+smtpd_soft_error_limit = 5
+smtpd_hard_error_limit = 10
+
+# ---- DKIM (OpenDKIM milter) ----
+smtpd_milters = inet:127.0.0.1:8891
+non_smtpd_milters = $smtpd_milters
+milter_default_action = ${MILTER_DEFAULT_ACTION}
+milter_protocol = 6

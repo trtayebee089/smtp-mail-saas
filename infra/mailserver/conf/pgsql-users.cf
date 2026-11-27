@@ -1,0 +1,5 @@
+hosts = ${DB_HOST}:${DB_PORT}
+user = ${DB_USER}
+password = ${DB_PASSWORD}
+dbname = ${DB_NAME}
+query = SELECT 1 FROM mail_users u JOIN mail_domains d ON d.domain = u.domain WHERE u.email = '%s' AND u.active AND d.active

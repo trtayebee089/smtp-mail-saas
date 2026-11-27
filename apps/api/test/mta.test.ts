@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { ImapFlow } from 'imapflow';
+import nodemailer from 'nodemailer';
+import pg from 'pg';
+import { Redis } from 'ioredis';
+// @ts-expect-error mailauth ships no type declarations for this entry point
+import { dkimVerify } from 'mailauth/lib/dkim/verify.js';
+import { closePool, getPool, one, q } from '../src/db/pool.js';
+import { probeSmtp } from '../src/lib/smtpProbe.js';
+import { reveal } from '../src/lib/vault.js';
+import { closeQueues } from '../src/queue/queues.js';
+import { createDkimKey, exportOpenDkim } from '../src/services/dkim.js';
+import { createDomain } from '../src/services/domains.js';
+import { runServerCheck } from '../src/services/mailServer.js';
+import { _setProbeOverrides } from '../src/services/mailboxes.js';
+import { createProvider, setProviderSecret } from '../src/services/providers.js';
+import { requestCreateBatch, runProvisioningJob } from '../src/services/provisioning.js';
+import { actorFor, healthyDns, resetDb } from './helpers.js';
+
+/**
+ * End-to-end against the real mail server container (infra/mailserver: Postfix + Dovecot + OpenDKIM):
+ *   docker compose -p mailinfra --profile mta up -d --build
+ * Panel provisioning → mail-server DB → Dovecot login (BLF-CRYPT) → submission → LMTP delivery → IMAP,
+ * DKIM signing with the vault key (outbound is relayed to GreenMail in dev), and the deployment checks.
+ * Skipped when the container is not running.
+ */
+const MTA = { host: '127.0.0.1', mx: 12525, submission: 12587, imap: 12993, hostname: 'mx.mailinfra.test' };
+const GM = { host: '127.0.0.1', port: 13143 };
+const MAIL_DB = 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailserver_dev';
+const up = (port: number) => new Promise<boolean>((r) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
+const mtaUp = (await up(MTA.submission)) && (await up(GM.port));
+
+const run = crypto.randomBytes(3).toString('hex');
+const DOMAIN = `e2e-${run}.mta.test`;
+const DKIM_DIR = fileURLToPath(new URL(`../../../.mta/dkim/e2e-${run}`, import.meta.url));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const submit = (user: string, pass: string) => nodemailer.createTransport({
+  host: MTA.host, port: MTA.submission, secure: false, requireTLS: true, name: 'client.mailinfra.test',
+  auth: { user, pass }, tls: { rejectUnauthorized: false },
+});
+
+async function fetchRaw(client: ImapFlow, subject: string, timeoutMs = 20000): Promise<string | null> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const uids = (await client.search({ subject }, { uid: true })) || [];
+      if (uids.length) {
+        const m = await client.fetchOne(String(uids[uids.length - 1]), { source: true }, { uid: true });
+        if (m && m.source) return m.source.toString();
+      }
+    } finally { lock.release(); }
+    await sleep(500);
+  }
+  return null;
+}
+
+describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKIM container)', () => {
+  let orgId: string; let providerId: string; let domainId: string;
+  const pw: Record<string, string> = {};
+  const mailDb = new pg.Pool({ connectionString: MAIL_DB, max: 2 });
+
+  beforeAll(async () => {
+    const r = new Redis('redis://127.0.0.1:63799/15'); await r.flushdb(); await r.quit();
+    orgId = await resetDb();
+    _setProbeOverrides({ allowInvalidCerts: true }); // the dev container uses a self-signed certificate
+    const a = actorFor(orgId);
+    const p = await createProvider(a, {
+      name: 'Own MTA (dev container)', kind: 'dovecot_sql', config: { mxPort: MTA.mx, mailHostname: MTA.hostname },
+      smtpHost: MTA.host, smtpPort: MTA.submission, smtpSecurity: 'starttls', imapHost: MTA.host, imapPort: MTA.imap,
+      maxMailboxesPerDomain: 10, expectedMx: ['mx.test-provider.example'], spfInclude: '_spf.test-provider.example', dkimSelectors: ['default'],
+    });
+    await setProviderSecret(a, p.id, MAIL_DB);
+    providerId = p.id;
+    domainId = (await createDomain(a, { name: DOMAIN, providerId: p.id, mailboxCapacity: 10 })).id;
+  });
+
+  afterAll(async () => {
+    await mailDb.query(`DELETE FROM mail_users WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
+    await mailDb.query(`DELETE FROM mail_domains WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
+    await mailDb.end();
+    fs.rmSync(DKIM_DIR, { recursive: true, force: true });
+    _setProbeOverrides({});
+    await closeQueues(); await closePool();
+  });
+
+  it('provisions through the panel into the real server, and the mailbox passes SMTP AUTH', async () => {
+    const res = await requestCreateBatch(actorFor(orgId), { domainId, mailboxes: [
+      { localPart: 'alice', firstName: 'Alice', lastName: 'Ng' }, { localPart: 'bob', firstName: 'Bob', lastName: 'Ito' }] });
+    expect(res.queued).toBe(2);
+    for (const j of await q(`SELECT id FROM provisioning_jobs WHERE batch_id=$1`, [res.batchId])) {
+      await runProvisioningJob(j.id, { finalAttempt: false, dnsLookups: [healthyDns(DOMAIN)] });
+    }
+    const boxes = await q(`SELECT email, status, credential_id FROM mailboxes WHERE domain_id=$1 ORDER BY email`, [domainId]);
+    expect(boxes.map((b) => [b.email, b.status])).toEqual([[`alice@${DOMAIN}`, 'active'], [`bob@${DOMAIN}`, 'active']]);
+    for (const b of boxes) pw[b.email.split('@')[0]] = await reveal(getPool(), b.credential_id);
+
+    const { rows } = await mailDb.query(`SELECT email, password_hash FROM mail_users WHERE domain=$1 ORDER BY email`, [DOMAIN]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].password_hash).toMatch(/^\{BLF-CRYPT\}\$2y\$12\$/); // the real Dovecot accepted this hash above
+    expect(JSON.stringify(rows)).not.toContain(pw.alice);
+  });
+
+  it('refuses a wrong password and a deactivated mailbox', async () => {
+    const probe = (password: string) => probeSmtp({ host: MTA.host, port: MTA.submission, security: 'starttls', username: `alice@${DOMAIN}`, password,
+      ehloName: 'probe.mailinfra.test', connectTimeoutMs: 5000, authTimeoutMs: 30000, allowInvalidCerts: true });
+    expect((await probe('definitely-wrong')).auth).toBe('failed');
+    await mailDb.query(`UPDATE mail_users SET active=false WHERE email=$1`, [`alice@${DOMAIN}`]);
+    try {
+      expect((await probe(pw.alice)).auth).toBe('failed');
+    } finally {
+      await mailDb.query(`UPDATE mail_users SET active=true WHERE email=$1`, [`alice@${DOMAIN}`]);
+    }
+    // Dovecot delays logins from an IP after failures (auth penalty, up to ~15s), so this one can be slow.
+    expect((await probe(pw.alice)).auth).toBe('ok');
+  }, 90000);
+
+  it('delivers mail between our own mailboxes (submission → LMTP) and IMAP login works', async () => {
+    const subject = `local delivery ${run}`;
+    await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: `bob@${DOMAIN}`, subject, text: 'Hello Bob' });
+    const imap = new ImapFlow({ host: MTA.host, port: MTA.imap, secure: true, tls: { rejectUnauthorized: false }, auth: { user: `bob@${DOMAIN}`, pass: pw.bob }, logger: false });
+    await imap.connect();
+    try {
+      const raw = await fetchRaw(imap, subject);
+      expect(raw).toBeTruthy();
+      expect(raw).toContain('Hello Bob');
+      expect(raw).toMatch(/Authentication-Results: mx\.mailinfra\.test/);
+    } finally { await imap.logout(); }
+  });
+
+  it('refuses to let a mailbox send as another address', async () => {
+    const err = await submit(`alice@${DOMAIN}`, pw.alice)
+      .sendMail({ from: `bob@${DOMAIN}`, envelope: { from: `bob@${DOMAIN}`, to: [`bob@${DOMAIN}`] }, to: `bob@${DOMAIN}`, subject: 'spoof', text: 'x' })
+      .then(() => null, (e) => e);
+    expect(err).toBeTruthy();
+    expect(err.responseCode).toBe(553);
+    expect(String(err.response)).toMatch(/not owned by user/i);
+  });
+
+  it('signs outbound mail with the DKIM key from the vault, verifiable against the published record', async () => {
+    const key = await createDkimKey(actorFor(orgId), domainId, 'e2e');
+    const exp = await exportOpenDkim(orgId);
+    // Write this run's export into its own subdirectory; the container merges subdirectories and reloads.
+    fs.mkdirSync(DKIM_DIR, { recursive: true });
+    fs.writeFileSync(`${DKIM_DIR}/KeyTable`, exp.keyTable.split('\n').filter((l) => l.includes(DOMAIN)).join('\n') + '\n');
+    fs.writeFileSync(`${DKIM_DIR}/SigningTable`, exp.signingTable.split('\n').filter((l) => l.includes(DOMAIN)).join('\n') + '\n');
+    for (const f of exp.files.filter((f) => f.path.includes(DOMAIN))) {
+      const target = `${DKIM_DIR}/${f.path.replace('/etc/opendkim/', '')}`;
+      fs.mkdirSync(target.slice(0, target.lastIndexOf('/')), { recursive: true });
+      fs.writeFileSync(target, f.pem);
+    }
+
+    const rcpt = `dkim-${run}@outside.test`; // relayed to GreenMail by the dev container; never leaves the machine
+    let signed: string | null = null;
+    for (let attempt = 0; attempt < 8 && !signed; attempt++) {
+      const subject = `dkim ${run} #${attempt}`;
+      const sent = await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `Alice Ng <alice@${DOMAIN}>`, to: rcpt, subject, text: 'Signed hello' })
+        .then(() => true, (e) => { if (e.responseCode >= 500) throw e; return false; }); // 4xx: deferred, try again
+      if (!sent) { await sleep(2000); continue; }
+      const gm = new ImapFlow({ ...GM, secure: false, auth: { user: rcpt, pass: 'x' }, logger: false });
+      await gm.connect();
+      const raw = await fetchRaw(gm, subject, 15000).finally(() => gm.logout().catch(() => undefined));
+      if (raw && /^DKIM-Signature:/im.test(raw)) signed = raw;
+      else await sleep(3000); // OpenDKIM reloads keys within ~5s of the export appearing
+    }
+    expect(signed, 'no DKIM-signed message arrived').toBeTruthy();
+    expect(signed).toMatch(new RegExp(`d=${DOMAIN.replace(/\./g, '\\.')};`));
+    expect(signed).toMatch(/s=e2e;/);
+
+    const resolver = async (name: string, type: string) => {
+      if (type === 'TXT' && name === key.dnsName) return [[key.public_txt]];
+      throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
+    };
+    const v = await dkimVerify(Buffer.from(signed!), { resolver });
+    const r = v.results.find((x: any) => x.signingDomain === DOMAIN);
+    expect(r?.status?.result).toBe('pass');
+  }, 120000);
+
+  it('deployment check: not an open relay, TLS before AUTH, unauthenticated submission refused', async () => {
+    await q(`INSERT INTO sending_ips (org_id, ip, provider_id) VALUES ($1, '203.0.113.10', $2)`, [orgId, providerId]);
+    const lookup = { reverse: async () => ['mx.mailinfra.test'], a: async (n: string) => (n === 'mx.mailinfra.test' ? ['203.0.113.10'] : []) };
+    const r = await runServerCheck(actorFor(orgId), providerId, lookup);
+    const s = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
+    expect(s).toMatchObject({
+      mx_banner: 'pass', mx_auth_plaintext: 'pass', open_relay: 'pass', mx_tls: 'warn',
+      sub_auth_plaintext: 'pass', sub_auth: 'pass', sub_unauth: 'pass', ptr: 'pass',
+      sub_tls: 'fail', // self-signed dev certificate: correctly not production-ready
+      imap_tls: 'warn',
+    });
+    expect(r.ready).toBe(false);
+    const stored = await one(`SELECT server_check, server_checked_at FROM providers WHERE id=$1`, [providerId]);
+    expect(stored!.server_check.checks).toHaveLength(r.checks.length);
+    expect(await one(`SELECT 1 FROM audit_logs WHERE action='provider.server_check'`)).toBeTruthy();
+  });
+});
+
+describe('deployment check catches a misconfigured server', () => {
+  it('flags an open relay, missing STARTTLS, plaintext AUTH and missing PTR', async () => {
+    const { SMTPServer } = await import('smtp-server');
+    // Deliberately broken server: no TLS, AUTH over plaintext, accepts any recipient without login.
+    const srv = new SMTPServer({ disabledCommands: ['STARTTLS'], allowInsecureAuth: true, authOptional: true, logger: false,
+      onAuth: (_a, _s, cb) => cb(null, { user: 'x' }), onData: (st, _s, cb) => { st.resume(); st.on('end', () => cb()); } });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.server.address() as net.AddressInfo).port;
+    try {
+      const { checkMailServer } = await import('../src/lib/mtaCheck.js');
+      const r = await checkMailServer({ host: '127.0.0.1', hostname: 'mx.broken.test', mxPort: port, submissionPort: port, imapPort: null,
+        ip: '198.51.100.7', heloName: 'probe.mailinfra.test', timeoutMs: 4000, lookup: { reverse: async () => [], a: async () => [] } });
+      const s = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
+      expect(s.open_relay).toBe('fail');
+      expect(r.checks.find((c) => c.id === 'open_relay')!.detail).toMatch(/OPEN RELAY/);
+      expect(s.mx_auth_plaintext).toBe('fail');
+      expect(s.mx_tls).toBe('fail');
+      expect(s.sub_auth_plaintext).toBe('fail');
+      expect(s.ptr).toBe('fail');
+      expect(r.ready).toBe(false);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+});

@@ -5,7 +5,7 @@ import { can, useMe } from '../App';
 import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
 
 const blank = {
-  name: '', kind: 'manual', baseUrl: '', allowCreate: false, usersTable: '', domainsTable: '',
+  name: '', kind: 'manual', baseUrl: '', allowCreate: false, usersTable: '', domainsTable: '', mailHostname: '', mxPort: '',
   smtpHost: '', smtpPort: '587', smtpSecurity: 'starttls', imapHost: '', imapPort: '993', connectTimeoutMs: '10000', authTimeoutMs: '10000',
   defaultDailyLimit: '30', domainDailyLimit: '', maxMailboxesPerDomain: '10', expectedMx: '', spfInclude: '', dkimSelectors: '',
 };
@@ -24,6 +24,7 @@ export default function Providers() {
 
   const toForm = (p: any) => ({
     id: p.id, name: p.name, kind: p.kind, baseUrl: p.config?.baseUrl ?? '', allowCreate: !!p.config?.allowCreate, usersTable: p.config?.usersTable ?? '', domainsTable: p.config?.domainsTable ?? '',
+    mailHostname: p.config?.mailHostname ?? '', mxPort: p.config?.mxPort != null ? String(p.config.mxPort) : '',
     smtpHost: p.smtp_host ?? '', smtpPort: String(p.smtp_port ?? ''), smtpSecurity: p.smtp_security ?? 'starttls', imapHost: p.imap_host ?? '', imapPort: String(p.imap_port ?? ''),
     connectTimeoutMs: String(p.connect_timeout_ms), authTimeoutMs: String(p.auth_timeout_ms), defaultDailyLimit: String(p.default_daily_limit), domainDailyLimit: p.domain_daily_limit != null ? String(p.domain_daily_limit) : '',
     maxMailboxesPerDomain: String(p.max_mailboxes_per_domain), expectedMx: (p.expected_mx ?? []).join(', '), spfInclude: p.spf_include ?? '', dkimSelectors: (p.dkim_selectors ?? []).join(', '),
@@ -32,7 +33,7 @@ export default function Providers() {
     const f = form;
     const num = (v: string) => (v === '' ? null : Number(v));
     const csv = (v: string) => v.split(/[\s,]+/).map((s: string) => s.trim()).filter(Boolean);
-    const config = f.kind === 'maildoso' ? { baseUrl: f.baseUrl || null, allowCreate: f.allowCreate } : f.kind === 'dovecot_sql' ? { ...(f.usersTable && { usersTable: f.usersTable }), ...(f.domainsTable && { domainsTable: f.domainsTable }) } : {};
+    const config = f.kind === 'maildoso' ? { baseUrl: f.baseUrl || null, allowCreate: f.allowCreate } : f.kind === 'dovecot_sql' ? { ...(f.usersTable && { usersTable: f.usersTable }), ...(f.domainsTable && { domainsTable: f.domainsTable }), ...(f.mailHostname && { mailHostname: f.mailHostname }), ...(f.mxPort && { mxPort: Number(f.mxPort) }) } : {};
     const body = {
       name: f.name, ...(f.id ? {} : { kind: f.kind }), config, smtpHost: f.smtpHost || null, smtpPort: num(f.smtpPort), smtpSecurity: f.smtpSecurity || null,
       imapHost: f.imapHost || null, imapPort: num(f.imapPort), connectTimeoutMs: num(f.connectTimeoutMs) ?? undefined, authTimeoutMs: num(f.authTimeoutMs) ?? undefined,
@@ -72,6 +73,8 @@ export default function Providers() {
                 </dl>
                 {p.create_blocked_reason ? <Notice tone={p.kind === 'manual' ? 'plain' : 'warn'}><b>Provisioning:</b> {p.create_blocked_reason}</Notice> : <Notice tone="info">Provisioning through this provider is enabled.</Notice>}
                 {p.last_health_message && <div className="muted small">Last health check {fmtAgo(p.last_health_at)}: {p.last_health_message}</div>}
+                {p.kind === 'dovecot_sql' && <ServerCheck p={p} canRun={can(me, 'admin')} busy={busy} onRun={() => run(() => api(`/api/providers/${p.id}/server-check`, { method: 'POST' }),
+                  (r: any) => r.ready ? 'Server check passed: no failing checks' : `Server check: ${r.checks.filter((c: any) => c.status === 'fail').length} failing check(s)`).then(list.reload)} />}
                 <div className="row wrap">
                   {can(me, 'operator') && <button className="btn sm" disabled={busy} onClick={() => run(() => api(`/api/providers/${p.id}/health`, { method: 'POST' }), (r: any) => `${r.ok ? 'Healthy' : 'Unhealthy'}: ${r.message}`).then(list.reload)}><Icon.zap />Health check</button>}
                   {can(me, 'admin') && <button className="btn sm" onClick={() => setForm(toForm(p))}>Edit</button>}
@@ -98,6 +101,8 @@ export default function Providers() {
           {form.kind === 'dovecot_sql' && <div className="grid g-2">
             <Field label="Users table" hint="Default mail_users"><input className="input" value={form.usersTable} onChange={(e) => setForm({ ...form, usersTable: e.target.value })} /></Field>
             <Field label="Domains table" hint="Default mail_domains"><input className="input" value={form.domainsTable} onChange={(e) => setForm({ ...form, domainsTable: e.target.value })} /></Field>
+            <Field label="Server hostname" hint="FQDN in the SMTP banner and certificate; must match the IP's PTR"><input className="input" value={form.mailHostname} onChange={(e) => setForm({ ...form, mailHostname: e.target.value })} placeholder="mail1.example.com" /></Field>
+            <Field label="Inbound MX port" hint="Default 25"><input className="input" type="number" value={form.mxPort} onChange={(e) => setForm({ ...form, mxPort: e.target.value })} placeholder="25" /></Field>
           </div>}
           <div className="section-title" style={{ margin: '4px 0 0' }}>SMTP / IMAP defaults</div>
           <div className="grid g-3">
@@ -132,6 +137,29 @@ export default function Providers() {
           <input className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={secretFor?.kind === 'dovecot_sql' ? 'postgres://provisioner:…@mail-db:5432/mailserver' : 'pat_…'} />
         </Field>
       </Modal>
+    </div>
+  );
+}
+
+const CHECK_LABEL: Record<string, string> = { pass: 'pass', warn: 'warning', fail: 'fail', skip: 'skipped' };
+
+/** Deployment check for our own mail server: open relay, TLS, AUTH, PTR. Read-only; never sends a message. */
+function ServerCheck({ p, canRun, busy, onRun }: { p: any; canRun: boolean; busy: boolean; onRun: () => void }) {
+  const r = p.server_check;
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="section-title" style={{ margin: 0 }}>Mail server check</div>
+      <div className="row wrap">
+        {r && <Pill value={r.ready ? 'ok' : 'failed'} label={r.ready ? 'ready' : 'not ready'} />}
+        {r && <span className="muted small">{fmtAgo(p.server_checked_at)}{r.ip ? ` · IP ${r.ip}` : ' · no sending IP linked'}</span>}
+        <span className="spacer" />
+        {canRun && <button className="btn sm nowrap" disabled={busy || !p.smtp_host} onClick={onRun}><Icon.shield />{r ? 'Re-run check' : 'Run check'}</button>}
+      </div>
+      {!r && <div className="muted small">Checks the banner, STARTTLS and certificate, that the server is <b>not an open relay</b>, that AUTH needs TLS, that unauthenticated submission is refused, IMAP TLS, and reverse DNS of the linked sending IP. It never sends a message.</div>}
+      {r && <div className="table-wrap"><table className="t"><tbody>{r.checks.map((c: any) => (
+        <tr key={c.id}><td style={{ width: 92 }}><Pill value={c.status === 'skip' ? 'not_attempted' : c.status} label={CHECK_LABEL[c.status]} /></td>
+          <td><div style={{ fontWeight: 600 }}>{c.label}</div><div className="muted small">{c.detail}</div></td></tr>
+      ))}</tbody></table></div>}
     </div>
   );
 }
