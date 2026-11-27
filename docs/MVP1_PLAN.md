@@ -31,6 +31,7 @@ _Based on `MAILDOSO_AUDIT.md` and `SMTP_SaaS_Starter_Report.pdf` (2026-11-19 / 2
 3. **M3: pilot and measurement.** Import the 300 Maildoso mailboxes, test them all, run consent-based test sends to seed boxes, and compare placement for Maildoso against own-infra.
 4. **M4: scale.** Cloudflare DNS writes (authorized), the own MTA cohort, a capacity-driven scaling report, then the multi-tenant SaaS layer. `org_id` is already on every table.
 5. **M5: own mail server.** Postfix + Dovecot + OpenDKIM as code, tested end to end locally, with a deployment check (open relay, TLS, AUTH, PTR) and a production run-book. The multi-tenant SaaS layer stays deferred until the pilot says Go.
+6. **M6: pilot readiness.** Go-live checklist from live data, health-gated warm-up ramp, credentials import preview, and the production deployment (one image, Caddy with an IP-restricted panel host and a public host serving only unsubscribe links).
 
 ## 4. Things to keep straight
 

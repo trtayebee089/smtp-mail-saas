@@ -213,3 +213,18 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; } }
 .chart-bars > div span { display: block; }
+
+/* ---------- Go-live checklist ---------- */
+.golive-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.golive-badge { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; flex: none; }
+.golive-badge.ok { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok-soft) 50%, transparent); }
+.golive-badge.bad { background: var(--bad-soft); color: var(--bad); box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad-soft) 50%, transparent); }
+.golive-title { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+.golive-grid { align-items: start; }
+.golive-row { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; border-top: 1px solid var(--border); }
+.golive-row:first-child { border-top: 0; }
+.golive-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; margin-top: 1px; }
+.golive-dot.pass { background: var(--ok-soft); color: var(--ok); }
+.golive-dot.warn { background: var(--warn-soft); color: var(--warn); }
+.golive-dot.fail { background: var(--bad-soft); color: var(--bad); }
+@media (max-width: 1100px) { .golive-grid { grid-template-columns: 1fr; } }

@@ -143,6 +143,8 @@ function ImportMailboxes({ open, onClose, providers, onDone }: { open: boolean; 
   const close = () => { setRes(null); setCsv(''); onClose(); };
   return (
     <Modal open={open} onClose={close} wide title="Import existing mailboxes (with credentials)" footer={<><button className="btn" onClick={close}>Close</button>
+      <button className="btn" disabled={busy || !csv || !providerId} onClick={() => run(() => api('/api/mailboxes/import', { method: 'POST', body: { csv, providerId, createMissingDomains, verify, dryRun: true } }),
+        (r: any) => `Preview: ${r.summary.created} would be imported, ${r.summary.duplicate} duplicate, ${r.summary.invalid} invalid. Nothing was saved.`).then((r) => { if (r) setRes(r); })}><Icon.eye />Preview</button>
       <button className="btn primary" disabled={busy || !csv || !providerId} onClick={() => run(() => api('/api/mailboxes/import', { method: 'POST', body: { csv, providerId, createMissingDomains, verify } }), (r: any) => `${r.summary.created} imported${r.verifyBatch ? `, ${r.verifyBatch.queued} queued for verification` : ''}`).then((r) => { if (r) { setRes(r); setCsv(''); onDone(); } })}>Import</button></>}>
       <Notice>Columns (header names are flexible): <span className="mono">email, password, smtp_host, smtp_port, smtp_security, smtp_username, imap_host, imap_port, daily_limit, first_name, last_name, external_id</span>. Missing SMTP fields fall back to the provider defaults. Passwords are encrypted per row; the file is not stored.</Notice>
       <div className="grid g-2">
@@ -153,6 +155,7 @@ function ImportMailboxes({ open, onClose, providers, onDone }: { open: boolean; 
         </div>
       </div>
       <CsvInput value={csv} onChange={setCsv} placeholder={'email,password,smtp_host,smtp_port,smtp_security\nanna@example.com,•••••,smtp.provider.net,587,starttls'} />
+      {res?.columns && <ColumnMap c={res.columns} dryRun={res.dryRun} />}
       {res && <ImportResults res={res} />}
     </Modal>
   );
@@ -246,5 +249,22 @@ function MailboxDrawer({ id, onClose, onChanged }: { id: string | null; onClose:
         </div>}
       </>}
     </Drawer>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = { email: 'Email', smtpPassword: 'Password', smtpHost: 'SMTP host', smtpPort: 'SMTP port', smtpSecurity: 'Encryption',
+  smtpUsername: 'SMTP username', imapHost: 'IMAP host', imapPort: 'IMAP port', firstName: 'First name', lastName: 'Last name', dailyLimit: 'Daily limit', externalId: 'External id' };
+
+/** How the uploaded headers were understood, so a wrong export (e.g. no password column) is caught before importing. */
+function ColumnMap({ c, dryRun }: { c: { mapped: Record<string, string>; ignored: string[]; missingRequired: string[] }; dryRun: boolean }) {
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {dryRun && <Notice tone="plain"><b>Preview only.</b> Every row was validated against the inventory (duplicates, domains, capacity), then rolled back. Nothing was saved and no password was stored.</Notice>}
+      {c.missingRequired.length > 0 && <Notice tone="bad">Missing column{c.missingRequired.length > 1 ? 's' : ''}: <b>{c.missingRequired.map((f) => FIELD_LABEL[f] ?? f).join(', ')}</b>. Without passwords the mailboxes cannot be verified or used for sending.</Notice>}
+      <div className="row wrap" style={{ gap: 6 }}>
+        {Object.entries(c.mapped).map(([f, h]) => <span key={f} className="tag" title={`CSV column "${h}"`}>{FIELD_LABEL[f] ?? f}{" ← "}<span className="mono">{h}</span></span>)}
+        {c.ignored.map((h) => <span key={h} className="tag" style={{ opacity: 0.55 }} title="Not used">ignored:{" "}<span className="mono">{h}</span></span>)}
+      </div>
+    </div>
   );
 }

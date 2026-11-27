@@ -85,6 +85,9 @@ const env = parsed.data;
 if (env.NODE_ENV === 'production' && !env.PUBLIC_BASE_URL.startsWith('https://')) {
   throw new Error('PUBLIC_BASE_URL must use https in production (unsubscribe links)');
 }
+if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
+  throw new Error('COOKIE_SECURE must be true in production (the panel is served over https)');
+}
 if (env.NODE_ENV === 'production' && env.SMTP_PROBE_ALLOW_INVALID_CERTS) {
   throw new Error('SMTP_PROBE_ALLOW_INVALID_CERTS must not be enabled in production');
 }

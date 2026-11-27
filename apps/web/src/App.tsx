@@ -15,6 +15,7 @@ const Pilot = lazy(() => import('./pages/Pilot'));
 const Reputation = lazy(() => import('./pages/Reputation'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
+const GoLive = lazy(() => import('./pages/GoLive'));
 
 export type Me = { id: string; email: string; name: string; role: 'owner' | 'admin' | 'operator' | 'viewer' };
 const MeCtx = createContext<Me | null>(null);
@@ -25,6 +26,7 @@ export const can = (me: Me, role: keyof typeof RANK) => RANK[me.role] >= RANK[ro
 const NAV = [
   { section: 'Overview' },
   { to: '/', label: 'Dashboard', icon: Icon.dashboard, title: 'Dashboard', crumb: 'Real-time infrastructure overview' },
+  { to: '/golive', label: 'Go-live checklist', icon: Icon.flag, title: 'Go-live checklist', crumb: 'What still blocks the pilot, measured from live data' },
   { section: 'Infrastructure' },
   { to: '/domains', label: 'Domains', icon: Icon.globe, title: 'Domains', crumb: 'Inventory, DNS authentication and readiness' },
   { to: '/mailboxes', label: 'Mailboxes', icon: Icon.mail, title: 'Mailboxes', crumb: 'Inventory, health and SMTP tests' },
@@ -130,6 +132,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <Route path="/suppressions" element={<Suppressions />} />
               <Route path="/activity" element={<Activity />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/golive" element={<GoLive />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
           </Suspense>

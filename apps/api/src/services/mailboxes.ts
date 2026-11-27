@@ -124,11 +124,11 @@ export async function registerMailbox(actor: Actor, input: RegisterInput) {
 
 const ALIASES: Record<string, string[]> = {
   email: ['email', 'email_address', 'mailbox', 'address', 'email_account'],
-  smtpPassword: ['smtp_password', 'password', 'pass'],
+  smtpPassword: ['smtp_password', 'password', 'pass', 'smtp_pass'],
   smtpHost: ['smtp_host', 'smtp_server', 'smtp_hostname'],
   smtpPort: ['smtp_port'],
   smtpSecurity: ['smtp_security', 'smtp_encryption', 'encryption', 'security'],
-  smtpUsername: ['smtp_username', 'smtp_user', 'username', 'login'],
+  smtpUsername: ['smtp_username', 'smtp_user', 'username', 'login', 'smtp_login'],
   imapHost: ['imap_host', 'imap_server'],
   imapPort: ['imap_port'],
   firstName: ['first_name', 'firstname'],
@@ -151,7 +151,21 @@ function normSecurity(v?: string) {
  * Imports mailboxes that already exist at a provider, with their credentials. Passwords are encrypted
  * row by row; the CSV text itself is never stored or logged.
  */
-export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { providerId: string; createMissingDomains?: boolean }) {
+/** Which of our fields each CSV header maps to; unknown headers are listed so a wrong export is obvious before import. */
+export function csvColumnMapping(headers: string[]) {
+  const norm = headers.map((c) => c.trim().toLowerCase().replace(/[\s-]+/g, '_'));
+  const mapped: Record<string, string> = {};
+  for (const [field, aliases] of Object.entries(ALIASES)) {
+    const hit = aliases.find((a) => norm.includes(a));
+    if (hit) mapped[field] = hit;
+  }
+  const used = new Set(Object.values(mapped));
+  return { mapped, ignored: norm.filter((h) => !used.has(h)), missingRequired: ['email', 'smtpPassword'].filter((f) => !mapped[f]) };
+}
+
+class DryRunRollback extends Error {}
+
+export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { providerId: string; createMissingDomains?: boolean; dryRun?: boolean }) {
   let records: Record<string, string>[];
   try {
     records = parse(csvText, { columns: (h: string[]) => h.map((c) => c.trim().toLowerCase().replace(/[\s-]+/g, '_')), skip_empty_lines: true, trim: true, bom: true });
@@ -159,6 +173,7 @@ export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { 
     throw badRequest(`CSV could not be parsed: ${(e as Error).message}`);
   }
   if (records.length > 5000) throw badRequest('At most 5000 mailboxes per import');
+  const columns = csvColumnMapping(records.length ? Object.keys(records[0]) : []);
   const results: ImportRowResult[] = [];
   const createdIds: string[] = [];
   const seen = new Set<string>();
@@ -186,7 +201,10 @@ export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { 
       }
       if (!domain) { results.push({ row, value: v.email, result: 'invalid', message: `Domain ${v.domain} is not in the inventory` }); continue; }
       if (domain.status === 'suspended') { results.push({ row, value: v.email, result: 'invalid', message: 'Domain is suspended' }); continue; }
-      const sec = normSecurity(pickCol(r, 'smtpSecurity'));
+      // Exports often give only the port (Maildoso's API does); infer the mode from the well-known ports.
+      const portForSec = pickCol(r, 'smtpPort');
+      const secRaw = pickCol(r, 'smtpSecurity');
+      const sec = secRaw ? normSecurity(secRaw) : portForSec === '465' ? 'ssl' : portForSec === '587' || portForSec === '25' ? 'starttls' : null;
       if (sec === undefined) { results.push({ row, value: v.email, result: 'invalid', message: 'smtp_security must be ssl, starttls or none' }); continue; }
       const portRaw = pickCol(r, 'smtpPort');
       const imapPortRaw = pickCol(r, 'imapPort');
@@ -213,9 +231,12 @@ export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { 
         results.push({ row, value: v.email, result: 'invalid', message: (e as Error).message });
       }
     }
+    // Dry run: everything above ran for real inside the transaction (same validation, capacity and duplicate
+    // checks), then it is rolled back, so nothing is written and no secret is stored.
+    if (opts.dryRun) throw new DryRunRollback();
     await audit(actor, 'mailbox.import_csv', { type: 'mailbox' }, { provider: provider.name, ...summarize(results) }, db);
-  });
-  return { summary: summarize(results), results, createdIds };
+  }).catch((e) => { if (!(e instanceof DryRunRollback)) throw e; });
+  return { dryRun: !!opts.dryRun, columns, summary: summarize(results), results, createdIds: opts.dryRun ? [] : createdIds };
 }
 
 export async function updateMailbox(actor: Actor, id: string, patch: {

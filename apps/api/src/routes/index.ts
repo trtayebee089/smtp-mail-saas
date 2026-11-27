@@ -150,10 +150,10 @@ export async function registerRoutes(app: FastifyInstance) {
     return { mailbox: m, verifyBatch: verify };
   });
   app.post('/api/mailboxes/import', operator, async (req) => {
-    const b = csvBody.extend({ providerId: uuid, createMissingDomains: z.boolean().default(false), verify: z.boolean().default(true) }).parse(req.body);
+    const b = csvBody.extend({ providerId: uuid, createMissingDomains: z.boolean().default(false), verify: z.boolean().default(true), dryRun: z.boolean().default(false) }).parse(req.body);
     const res = await mailboxes.importMailboxesCsv(actor(req), b.csv, b);
-    const verify = b.verify && res.createdIds.length ? await provisioning.requestVerifyBatch(actor(req), { mailboxIds: res.createdIds, label: 'Verify CSV import' }) : null;
-    return { summary: res.summary, results: res.results, verifyBatch: verify };
+    const verify = !b.dryRun && b.verify && res.createdIds.length ? await provisioning.requestVerifyBatch(actor(req), { mailboxIds: res.createdIds, label: 'Verify CSV import' }) : null;
+    return { dryRun: res.dryRun, columns: res.columns, summary: res.summary, results: res.results, verifyBatch: verify };
   });
   app.patch('/api/mailboxes/:id', operator, async (req) => {
     const b = z.object({

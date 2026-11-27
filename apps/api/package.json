@@ -8,7 +8,7 @@
     "worker": "tsx watch src/queue/worker.ts",
     "start": "node dist/server.js",
     "start:worker": "node dist/queue/worker.js",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\"",
     "typecheck": "tsc --noEmit",
     "migrate": "tsx src/db/migrate.ts",
     "admin:create": "tsx src/cli/create-admin.ts",

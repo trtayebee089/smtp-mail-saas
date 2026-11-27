@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { closePool, q } from '../db/pool.js';
 import { migrate } from '../db/migrate.js';
 import { parseKeyRing } from '../lib/vault.js';
+import { runWarmupSweep } from '../services/warmup.js';
 import { systemActor } from '../services/audit.js';
 import { runDnsCheck } from '../services/domains.js';
 import { testMailbox } from '../services/mailboxes.js';
@@ -69,6 +70,7 @@ export function startWorkers() {
         ]);
         return { queued: ds.length + ips.length };
       }
+      if (job.name === 'warmup') return runWarmupSweep();
       if (job.name === 'rep-domain') return (await checkDomainReputation(job.data.orgId, job.data.id)).transitions;
       if (job.name === 'rep-ip') return (await checkIpReputation(job.data.orgId, job.data.id)).transitions;
       const rep = await runDnsCheck(job.data.orgId, job.data.domainId);
@@ -154,6 +156,8 @@ async function main() {
     await queue(QUEUE_NAMES.bounces).removeJobScheduler('bounce-sweep').catch(() => undefined);
   }
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('reputation-sweep', { every: config.REPUTATION_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'rep-sweep', data: {} });
+  // Warm-up steps are idempotent per UTC day, so an hourly sweep picks up new days promptly and safely.
+  await queue(QUEUE_NAMES.dns).upsertJobScheduler('warmup-sweep', { every: 60 * 60_000 }, { name: 'warmup', data: {} });
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('dns-sweep', { every: config.DNS_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
   log('workers started', { concurrency: config.PROVISIONING_CONCURRENCY, ratePerMinute: config.PROVISIONING_RATE_PER_MINUTE });
   const shutdown = async () => {

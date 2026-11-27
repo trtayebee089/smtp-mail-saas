@@ -76,8 +76,15 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET | `/api/reputation` · POST `/api/reputation/check` | Blocklist, PTR and listing events |
 | POST | `/api/provisioning/allocation/plan` · `/apply` | Spread real identities across domains with free capacity |
 | POST | `/api/providers/:id/server-check` | Deployment check of our own mail server: open relay, TLS, AUTH, PTR (never sends) |
+| GET | `/api/golive` | Go-live checklist for the pilot (live data; blocking / to improve / done) |
+| GET/POST | `/api/warmup`, `/api/warmup/start`, `/api/warmup/stop` | Health-gated daily-limit ramp for new mailboxes |
+| POST | `/api/mailboxes/import` with `dryRun: true` | Credentials CSV preview: column mapping and per-row results, nothing saved |
 
-Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md).
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md). Pilot readiness and deployment: [docs/M6_STATUS.md](docs/M6_STATUS.md).
+
+### Production
+
+One image runs the API, the worker and the CLIs. Caddy adds HTTPS and splits the panel host (IP allowlist) from the public unsubscribe host (only `/u/*`). See [docs/DEPLOY_PANEL.md](docs/DEPLOY_PANEL.md). Before the pilot, open **Go-live checklist** in the panel: it lists what still blocks it, measured from live data.
 
 ### Own mail server (Milestone 5)
 

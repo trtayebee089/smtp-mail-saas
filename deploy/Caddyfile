@@ -1,0 +1,35 @@
+# Two hostnames, one API process:
+#   PANEL_HOST  - the admin panel and internal API. Only reachable from PANEL_ALLOWED_IPS (office/VPN ranges).
+#   PUBLIC_HOST - what recipients see in every email (unsubscribe links). Only /u/* and /health/live answer;
+#                 everything else, including the admin API, is a plain 404.
+# Caddy obtains and renews Let's Encrypt certificates for both automatically.
+
+{$PANEL_HOST} {
+	encode zstd gzip
+	@outside not remote_ip {$PANEL_ALLOWED_IPS}
+	respond @outside "Forbidden" 403
+	reverse_proxy api:4100
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+}
+
+{$PUBLIC_HOST} {
+	encode zstd gzip
+	@public path /u/* /health/live
+	handle @public {
+		reverse_proxy api:4100
+	}
+	handle {
+		respond "Not found" 404
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
