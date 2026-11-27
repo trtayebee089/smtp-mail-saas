@@ -1,0 +1,61 @@
+# MailInfra: internal email infrastructure & mailbox provisioning (MVP 1)
+
+An internal control panel for provisioning, verifying and monitoring our sending mailboxes. The plan is in [docs/MVP1_PLAN.md](docs/MVP1_PLAN.md), the milestone status and blockers are in [docs/M1_STATUS.md](docs/M1_STATUS.md), and the source audit is [MAILDOSO_AUDIT.md](MAILDOSO_AUDIT.md).
+
+```
+apps/api   Fastify + TypeScript API, Postgres (SQL migrations), BullMQ/Redis workers
+apps/web   Vite + React admin panel, GSAP animations, lazy-loaded pages (~95 KB gzip first load)
+docs/      plan, status, mail-server schema for the self-hosted provider
+```
+
+## Run locally
+
+Requires Node 20+ (tested on Node 24) and Docker.
+
+```powershell
+npm install
+docker compose -p mailinfra up -d            # Postgres :54329, Redis :63799
+Copy-Item .env.example .env
+npm run keys:generate -w apps/api            # paste the output into CREDENTIAL_KEYS in .env
+npm run migrate
+npm run admin:create -w apps/api -- --email you@company.com --name "Your Name"
+```
+
+Then run each of these in its own terminal:
+
+```powershell
+npm run dev:api        # http://localhost:4100 (API, plus the built panel if apps/web/dist exists)
+npm run dev:worker     # provisioning, SMTP-test and DNS workers (run 1..N for horizontal scale)
+npm run dev:web        # http://localhost:5180 (panel with hot reload, proxies /api)
+```
+
+Run the tests with `npm test`. They use the `mailinfra_test` database and Redis DB 15, and never touch dev data.
+
+### Local SMTP sandbox (development only)
+
+`npm run sandbox:smtp -w apps/api` starts a STARTTLS SMTP server on `127.0.0.1:2587` using the accounts in `SANDBOX_USERS`. Set `SMTP_PROBE_ALLOW_INVALID_CERTS=true` in `.env` so the probe accepts its self-signed certificate. The API refuses to start with that flag when `NODE_ENV=production`. Use the sandbox to run the import → verify → test flow end to end without touching real infrastructure.
+
+## How the pieces fit
+
+- **Provider adapters** ([apps/api/src/providers](apps/api/src/providers)): `manual`, `maildoso` and `dovecot_sql` share one `ProviderAdapter` interface. Only [registry.ts](apps/api/src/providers/registry.ts) knows the concrete classes.
+- **Provisioning** ([services/provisioning.ts](apps/api/src/services/provisioning.ts)): requests are validated and reserved atomically, with the domain row locked for the capacity check. Jobs run on a BullMQ queue with global concurrency and a rate limit. A job claims its DB row before running, so redelivery is harmless. The password is stored before the provider call, and adapters adopt an existing mailbox instead of creating a duplicate. A mailbox becomes **Active** only after SMTP AUTH and the required DNS checks pass.
+- **SMTP probe** ([lib/smtpProbe.ts](apps/api/src/lib/smtpProbe.ts)): records connect, TLS, AUTH and optional message acceptance as separate results. It refuses to send credentials without TLS.
+- **DNS health** ([lib/dnsHealth.ts](apps/api/src/lib/dnsHealth.ts)): read-only checks for MX, SPF, DKIM and DMARC across two resolvers, which also detects propagation. Each check returns the expected record, the detected record, the issues and a recommended manual fix. The readiness score is explainable. Nothing writes DNS.
+- **Vault** ([lib/vault.ts](apps/api/src/lib/vault.ts)): AES-256-GCM with AAD bound to the row and versioned keys. Rotate with `npm run keys:rotate -w apps/api`.
+
+## Internal API (for campaign tools)
+
+Create a token under **Settings → API tokens** and send it as `Authorization: Bearer mi_…`. The token's role applies. Useful endpoints today:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/mailboxes?status=active&domainId=…&page=1&pageSize=200` | Authorized, healthy mailboxes (no credentials) |
+| GET | `/api/mailboxes/export.csv` | Inventory export (no credentials) |
+| POST | `/api/mailboxes/:id/test` | Connect + TLS + AUTH test |
+| POST | `/api/suppressions/check` `{ "emails": [...] }` | Pre-validate a recipient list against suppressions |
+| POST | `/api/provisioning/batches` | Create mailboxes on a domain via its provider |
+| GET | `/api/provisioning/batches/:id` | Batch progress |
+| GET | `/api/dashboard`, `/api/capacity` | Metrics from real records |
+| GET | `/health/live`, `/health/ready` | Liveness / readiness (DB + Redis) |
+
+The send and campaign endpoints (`/api/v1/send`, campaign status) are Milestone 2. See [docs/M1_STATUS.md](docs/M1_STATUS.md).

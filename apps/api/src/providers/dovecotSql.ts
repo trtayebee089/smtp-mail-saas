@@ -1,0 +1,142 @@
+import pg from 'pg';
+import bcrypt from 'bcryptjs';
+import { NotSupportedError, ProviderError } from '../lib/errors.js';
+import type { AdapterContext, CreateMailboxRequest, ProviderAdapter, RemoteDomain, RemoteMailbox } from './types.js';
+
+/**
+ * Self-hosted Postfix + Dovecot provider (the audit's recommended own-infrastructure path).
+ * Mailboxes are Dovecot virtual users stored in a Postgres database that both Postfix and Dovecot read
+ * (schema in docs/mailserver/mailserver-schema.sql). Provisioning = idempotent INSERT ... ON CONFLICT.
+ *
+ * config: { usersTable?: "mail_users", domainsTable?: "mail_domains", passwordScheme?: "BLF-CRYPT", quotaMb?: number }
+ * secret: the mail-server database URL, kept in the vault.
+ *
+ * Verify the hash format on the real server once with: doveadm pw -t '{BLF-CRYPT}$2y$...' -p '<password>'
+ */
+
+const IDENT = /^[a-z_][a-z0-9_]{0,62}$/;
+const pools = new Map<string, pg.Pool>();
+
+export function dovecotPasswordHash(password: string, scheme = 'BLF-CRYPT'): string {
+  if (scheme !== 'BLF-CRYPT') throw new NotSupportedError(`Password scheme ${scheme} is not supported by this adapter (use BLF-CRYPT)`);
+  // Dovecot's BLF-CRYPT expects the $2y$ prefix; bcryptjs emits the algorithmically identical $2b$.
+  return `{BLF-CRYPT}${bcrypt.hashSync(password, 12).replace(/^\$2[ab]\$/, '$2y$')}`;
+}
+
+export class DovecotSqlAdapter implements ProviderAdapter {
+  readonly kind = 'dovecot_sql' as const;
+  readonly capabilities = {
+    createMailbox: true, lookupMailbox: true, listMailboxes: true, listDomains: true,
+    asyncCreation: false, returnsPasswords: false,
+  };
+  constructor(private ctx: AdapterContext) {}
+
+  private get usersTable() { return this.ident(this.ctx.provider.config?.usersTable ?? 'mail_users'); }
+  private get domainsTable() { return this.ident(this.ctx.provider.config?.domainsTable ?? 'mail_domains'); }
+  private ident(name: string) {
+    if (!IDENT.test(name)) throw new NotSupportedError(`Invalid table name "${name}"`);
+    return `"${name}"`;
+  }
+
+  createBlockedReason(): string | null {
+    if (!this.ctx.provider.secret_credential_id) return 'Mail-server database URL is not configured for this provider.';
+    if (!this.ctx.provider.smtp_host || !this.ctx.provider.smtp_port) return 'Provider SMTP host/port are not configured.';
+    return null;
+  }
+
+  private async pool(): Promise<pg.Pool> {
+    const key = this.ctx.provider.id;
+    let p = pools.get(key);
+    if (!p) {
+      const url = await this.ctx.getSecret();
+      if (!url) throw new NotSupportedError('Mail-server database URL is not configured');
+      p = new pg.Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 8000 });
+      pools.set(key, p);
+    }
+    return p;
+  }
+
+  private async run<T extends pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
+    try {
+      return (await (await this.pool()).query<T>(sql, params)).rows;
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      const code = (e as any).code as string | undefined;
+      // Schema errors (undefined table/column) are permanent; connectivity is temporary.
+      const permanent = !!code && /^(42|22|23)/.test(code);
+      throw new ProviderError(`Mail-server DB error: ${(e as Error).message}`, permanent);
+    }
+  }
+
+  private toRemote(row: { email: string; active: boolean }): RemoteMailbox {
+    const p = this.ctx.provider;
+    return {
+      externalId: row.email, email: row.email, state: row.active ? 'active' : 'inactive', rawStatus: row.active ? 'active' : 'inactive',
+      username: row.email,
+      smtp: p.smtp_host && p.smtp_port ? { host: p.smtp_host, port: p.smtp_port, security: p.smtp_security ?? 'starttls' } : undefined,
+      imap: p.imap_host && p.imap_port ? { host: p.imap_host, port: p.imap_port } : undefined,
+    };
+  }
+
+  async healthCheck() {
+    if (!this.ctx.provider.secret_credential_id) return { ok: false, message: 'Mail-server database URL not configured' };
+    try {
+      const [r] = await this.run<{ users: number; domains: number }>(
+        `SELECT (SELECT count(*) FROM ${this.usersTable})::int AS users, (SELECT count(*) FROM ${this.domainsTable})::int AS domains`,
+      );
+      return { ok: true, message: `Connected to mail-server DB: ${r.users} users, ${r.domains} domains.`, details: r };
+    } catch (e) {
+      return { ok: false, message: (e as Error).message };
+    }
+  }
+
+  async lookupMailbox(email: string) {
+    const rows = await this.run<{ email: string; active: boolean }>(`SELECT email, active FROM ${this.usersTable} WHERE email = $1`, [email.toLowerCase()]);
+    return rows[0] ? this.toRemote(rows[0]) : null;
+  }
+
+  async createMailbox(req: CreateMailboxRequest): Promise<RemoteMailbox> {
+    const blocked = this.createBlockedReason();
+    if (blocked) throw new NotSupportedError(blocked);
+    const email = req.email.toLowerCase();
+    const domain = email.split('@')[1];
+    const hash = dovecotPasswordHash(req.password, this.ctx.provider.config?.passwordScheme ?? 'BLF-CRYPT');
+    const quota = Number(this.ctx.provider.config?.quotaMb ?? 1024);
+    const pool = await this.pool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`INSERT INTO ${this.domainsTable} (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, [domain]);
+      // ON CONFLICT DO NOTHING: a retry never duplicates and never overwrites an existing user's password.
+      await client.query(
+        `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active) VALUES ($1,$2,$3,$4,true)
+         ON CONFLICT (email) DO NOTHING`,
+        [email, domain, hash, quota],
+      );
+      const { rows } = await client.query(`SELECT email, active FROM ${this.usersTable} WHERE email=$1`, [email]);
+      await client.query('COMMIT');
+      return this.toRemote(rows[0]);
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      const code = (e as any).code as string | undefined;
+      throw new ProviderError(`Mail-server DB error: ${(e as Error).message}`, !!code && /^(42|22|23)/.test(code));
+    } finally {
+      client.release();
+    }
+  }
+
+  async listMailboxes() {
+    const rows = await this.run<{ email: string; active: boolean }>(`SELECT email, active FROM ${this.usersTable} ORDER BY email`);
+    return rows.map((r) => this.toRemote(r));
+  }
+
+  async listDomains(): Promise<RemoteDomain[]> {
+    const rows = await this.run<{ domain: string }>(`SELECT domain FROM ${this.domainsTable} ORDER BY domain`);
+    return rows.map((r) => ({ externalId: r.domain, name: r.domain, rawStatus: 'present' }));
+  }
+
+  async close() {
+    const p = pools.get(this.ctx.provider.id);
+    if (p) { pools.delete(this.ctx.provider.id); await p.end(); }
+  }
+}

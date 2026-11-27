@@ -1,0 +1,213 @@
+import { z } from 'zod';
+import { getPool, one, q, withTx } from '../db/pool.js';
+import { badRequest, conflict, notFound, NotSupportedError } from '../lib/errors.js';
+import { isValidHostname, validateDomain } from '../lib/validation.js';
+import { replaceSecret, storeSecret } from '../lib/vault.js';
+import { adapterFor, loadProvider } from '../providers/registry.js';
+import type { ProviderRow } from '../providers/types.js';
+import { audit, type Actor } from './audit.js';
+import { requestVerifyBatch } from './provisioning.js';
+
+const hostOrNull = z.string().trim().min(1).refine(isValidHostname, 'Invalid hostname').nullable().optional();
+const portOrNull = z.number().int().min(1).max(65535).nullable().optional();
+
+export const providerSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  kind: z.enum(['manual', 'maildoso', 'dovecot_sql']),
+  config: z.record(z.any()).default({}),
+  smtpHost: hostOrNull,
+  smtpPort: portOrNull,
+  smtpSecurity: z.enum(['ssl', 'starttls', 'none']).nullable().optional(),
+  imapHost: hostOrNull,
+  imapPort: portOrNull,
+  connectTimeoutMs: z.number().int().min(1000).max(60000).optional(),
+  authTimeoutMs: z.number().int().min(1000).max(60000).optional(),
+  defaultDailyLimit: z.number().int().min(0).max(10000).optional(),
+  domainDailyLimit: z.number().int().min(0).max(1000000).nullable().optional(),
+  maxMailboxesPerDomain: z.number().int().min(1).max(1000).optional(),
+  expectedMx: z.array(z.string().trim().refine(isValidHostname, 'Invalid MX hostname')).max(10).optional(),
+  spfInclude: z.string().trim().refine((s) => validateDomain(s).ok, 'Invalid SPF include host').nullable().optional(),
+  dkimSelectors: z.array(z.string().trim().regex(/^[a-z0-9._-]{1,63}$/i)).max(10).optional(),
+  enabled: z.boolean().optional(),
+});
+export type ProviderInput = z.infer<typeof providerSchema>;
+
+/** Validates provider-specific non-secret config. Secrets are set separately (write-only). */
+function validateKindConfig(kind: string, cfg: Record<string, any>) {
+  const out: Record<string, any> = {};
+  if (kind === 'maildoso') {
+    if (cfg.baseUrl != null && cfg.baseUrl !== '') {
+      let u: URL;
+      try { u = new URL(String(cfg.baseUrl)); } catch { throw badRequest('config.baseUrl must be a valid URL'); }
+      if (u.protocol !== 'https:') throw badRequest('config.baseUrl must use https');
+      out.baseUrl = u.toString().replace(/\/+$/, '');
+    }
+    out.allowCreate = cfg.allowCreate === true;
+  } else if (kind === 'dovecot_sql') {
+    for (const k of ['usersTable', 'domainsTable']) if (cfg[k] != null) {
+      if (!/^[a-z_][a-z0-9_]{0,62}$/.test(String(cfg[k]))) throw badRequest(`config.${k} is not a valid table name`);
+      out[k] = cfg[k];
+    }
+    out.passwordScheme = 'BLF-CRYPT';
+    if (cfg.quotaMb != null) out.quotaMb = Math.max(1, Math.min(102400, Number(cfg.quotaMb) || 1024));
+  }
+  return out;
+}
+
+export function publicProvider(p: ProviderRow & Record<string, any>) {
+  const { secret_credential_id, ...rest } = p;
+  const adapter = adapterFor(p);
+  return {
+    ...rest,
+    has_secret: !!secret_credential_id,
+    capabilities: adapter.capabilities,
+    create_blocked_reason: adapter.createBlockedReason(),
+  };
+}
+
+export async function listProviders(orgId: string) {
+  const rows = await q<ProviderRow & Record<string, any>>(
+    `SELECT p.*, (SELECT count(*) FROM mailboxes m WHERE m.provider_id=p.id)::int AS mailbox_count,
+            (SELECT count(*) FROM domains d WHERE d.provider_id=p.id)::int AS domain_count
+     FROM providers p WHERE org_id=$1 ORDER BY created_at`, [orgId]);
+  return rows.map(publicProvider);
+}
+
+export async function createProvider(actor: Actor, input: ProviderInput) {
+  const cfg = validateKindConfig(input.kind, input.config ?? {});
+  const dup = await one(`SELECT id FROM providers WHERE org_id=$1 AND name=$2`, [actor.orgId, input.name]);
+  if (dup) throw conflict('A provider with that name already exists');
+  const row = await one(
+    `INSERT INTO providers (org_id, name, kind, config, smtp_host, smtp_port, smtp_security, imap_host, imap_port, connect_timeout_ms, auth_timeout_ms,
+       default_daily_limit, domain_daily_limit, max_mailboxes_per_domain, expected_mx, spf_include, dkim_selectors, enabled)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,10000),COALESCE($11,10000),COALESCE($12,30),$13,COALESCE($14,10),COALESCE($15::text[],'{}'),$16,COALESCE($17::text[],'{}'),COALESCE($18,true))
+     RETURNING *`,
+    [actor.orgId, input.name, input.kind, JSON.stringify(cfg), input.smtpHost ?? null, input.smtpPort ?? null, input.smtpSecurity ?? null,
+      input.imapHost ?? null, input.imapPort ?? null, input.connectTimeoutMs ?? null, input.authTimeoutMs ?? null, input.defaultDailyLimit ?? null,
+      input.domainDailyLimit ?? null, input.maxMailboxesPerDomain ?? null, input.expectedMx?.map((h) => h.toLowerCase()) ?? null,
+      input.spfInclude?.toLowerCase() ?? null, input.dkimSelectors ?? null, input.enabled ?? null],
+  );
+  await audit(actor, 'provider.create', { type: 'provider', id: row!.id }, { name: input.name, kind: input.kind, config: cfg });
+  return publicProvider(row!);
+}
+
+export async function updateProvider(actor: Actor, id: string, input: Partial<ProviderInput>) {
+  const cur = await loadProvider(id, actor.orgId);
+  if (input.kind && input.kind !== cur.kind) throw badRequest('Provider kind cannot be changed; create a new provider instead');
+  const cfg = input.config ? validateKindConfig(cur.kind, { ...cur.config, ...input.config }) : cur.config;
+  const set = (v: unknown) => v !== undefined;
+  const row = await one(
+    `UPDATE providers SET
+       name = COALESCE($3, name), config = $4,
+       smtp_host = CASE WHEN $5::boolean THEN $6 ELSE smtp_host END, smtp_port = CASE WHEN $7::boolean THEN $8::int ELSE smtp_port END,
+       smtp_security = CASE WHEN $9::boolean THEN $10::smtp_security ELSE smtp_security END,
+       imap_host = CASE WHEN $11::boolean THEN $12 ELSE imap_host END, imap_port = CASE WHEN $13::boolean THEN $14::int ELSE imap_port END,
+       connect_timeout_ms = COALESCE($15, connect_timeout_ms), auth_timeout_ms = COALESCE($16, auth_timeout_ms),
+       default_daily_limit = COALESCE($17, default_daily_limit), domain_daily_limit = CASE WHEN $18::boolean THEN $19::int ELSE domain_daily_limit END,
+       max_mailboxes_per_domain = COALESCE($20, max_mailboxes_per_domain), expected_mx = COALESCE($21::text[], expected_mx),
+       spf_include = CASE WHEN $22::boolean THEN $23 ELSE spf_include END, dkim_selectors = COALESCE($24::text[], dkim_selectors),
+       enabled = COALESCE($25, enabled), updated_at = now()
+     WHERE id=$1 AND org_id=$2 RETURNING *`,
+    [id, actor.orgId, input.name ?? null, JSON.stringify(cfg), set(input.smtpHost), input.smtpHost ?? null, set(input.smtpPort), input.smtpPort ?? null,
+      set(input.smtpSecurity), input.smtpSecurity ?? null, set(input.imapHost), input.imapHost ?? null, set(input.imapPort), input.imapPort ?? null,
+      input.connectTimeoutMs ?? null, input.authTimeoutMs ?? null, input.defaultDailyLimit ?? null, set(input.domainDailyLimit), input.domainDailyLimit ?? null,
+      input.maxMailboxesPerDomain ?? null, input.expectedMx?.map((h) => h.toLowerCase()) ?? null, set(input.spfInclude), input.spfInclude?.toLowerCase() ?? null,
+      input.dkimSelectors ?? null, input.enabled ?? null],
+  );
+  await audit(actor, 'provider.update', { type: 'provider', id }, { ...input, config: cfg });
+  return publicProvider(row!);
+}
+
+/** Write-only secret (API token or DB URL). It can be replaced but never read back through the API. */
+export async function setProviderSecret(actor: Actor, id: string, secret: string) {
+  if (!secret || secret.length < 8) throw badRequest('Secret looks too short');
+  const p = await loadProvider(id, actor.orgId);
+  if (p.kind === 'manual') throw badRequest('Manual providers have no API secret');
+  const kind = p.kind === 'dovecot_sql' ? 'provider_db_url' : 'provider_api_token';
+  if (kind === 'provider_db_url' && !/^postgres(ql)?:\/\//.test(secret)) throw badRequest('Expected a postgres:// connection URL');
+  await withTx(async (db) => {
+    if (p.secret_credential_id) await replaceSecret(db, p.secret_credential_id, secret);
+    else {
+      const cred = await storeSecret(db, actor.orgId, kind, secret);
+      await q(`UPDATE providers SET secret_credential_id=$2, updated_at=now() WHERE id=$1`, [id, cred], db);
+    }
+    await audit(actor, 'provider.secret_set', { type: 'provider', id }, { rotated: !!p.secret_credential_id }, db);
+  });
+  const adapter = adapterFor(p);
+  await adapter.close?.(); // drop pooled connections that used the old secret
+  return { ok: true };
+}
+
+export async function providerHealth(actor: Actor, id: string) {
+  const p = await loadProvider(id, actor.orgId);
+  const adapter = adapterFor(p);
+  const res = await adapter.healthCheck();
+  await q(`UPDATE providers SET last_health_at=now(), last_health_ok=$2, last_health_message=$3 WHERE id=$1`, [id, res.ok, res.message.slice(0, 500)]);
+  return res;
+}
+
+/**
+ * Read-only import of a provider's existing inventory (e.g. our 300 Maildoso mailboxes).
+ * Creates nothing at the provider. New mailboxes land as `pending`; pass verify=true to queue verification.
+ */
+export async function syncFromProvider(actor: Actor, id: string, opts: { verify?: boolean } = {}) {
+  const p = await loadProvider(id, actor.orgId);
+  const adapter = adapterFor(p);
+  if (!adapter.capabilities.listMailboxes) throw new NotSupportedError(`${p.kind} providers have no remote inventory to sync`);
+  const [domains, mailboxes] = [await adapter.listDomains(), await adapter.listMailboxes()];
+  const counts = { domainsCreated: 0, domainsExisting: 0, mailboxesCreated: 0, mailboxesExisting: 0, mailboxesSkipped: 0 };
+  const created: string[] = [];
+  await withTx(async (db) => {
+    const perDomain = new Map<string, number>();
+    for (const mb of mailboxes) { const d = mb.email.split('@')[1]; perDomain.set(d, (perDomain.get(d) ?? 0) + 1); }
+    const domainIds = new Map<string, string>();
+    for (const name of new Set([...domains.map((d) => d.name), ...perDomain.keys()])) {
+      const v = validateDomain(name);
+      if (!v.ok) continue;
+      const remote = domains.find((d) => d.name === v.domain);
+      const cap = Math.max(p.max_mailboxes_per_domain, remote?.accountsLimit ?? 0, perDomain.get(v.domain) ?? 0);
+      const ins = await one(
+        `INSERT INTO domains (org_id, name, provider_id, external_id, mailbox_capacity, notes) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (org_id, name) DO NOTHING RETURNING id`,
+        [actor.orgId, v.domain, p.id, remote?.externalId ?? null, cap, remote ? `Synced from ${p.name}; remote status ${remote.rawStatus}` : `Synced from ${p.name}`], db);
+      if (ins) { counts.domainsCreated++; domainIds.set(v.domain, ins.id); }
+      else {
+        counts.domainsExisting++;
+        const ex = await one(`SELECT id FROM domains WHERE org_id=$1 AND name=$2`, [actor.orgId, v.domain], db);
+        domainIds.set(v.domain, ex!.id);
+      }
+    }
+    for (const mb of mailboxes) {
+      const domainId = domainIds.get(mb.email.split('@')[1]);
+      if (!domainId || !mb.password || !mb.smtp) { counts.mailboxesSkipped++; continue; }
+      const ins = await one(
+        `INSERT INTO mailboxes (org_id, domain_id, provider_id, email, local_part, external_id, smtp_host, smtp_port, smtp_security, smtp_username,
+           imap_host, imap_port, daily_limit, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending') ON CONFLICT (org_id, email) DO NOTHING RETURNING id`,
+        [actor.orgId, domainId, p.id, mb.email, mb.email.split('@')[0], mb.externalId, mb.smtp.host, mb.smtp.port, mb.smtp.security,
+          mb.username ?? mb.email, mb.imap?.host ?? null, mb.imap?.port ?? null, p.default_daily_limit], db);
+      if (!ins) { counts.mailboxesExisting++; continue; }
+      const cred = await storeSecret(db, actor.orgId, 'smtp_password', mb.password);
+      await q(`UPDATE mailboxes SET credential_id=$2 WHERE id=$1`, [ins.id, cred], db);
+      counts.mailboxesCreated++;
+      created.push(ins.id);
+    }
+    await audit(actor, 'provider.sync', { type: 'provider', id }, { ...counts, remoteMailboxes: mailboxes.length, remoteDomains: domains.length }, db);
+  });
+  const verify = opts.verify && created.length ? await requestVerifyBatch(actor, { mailboxIds: created, label: `Verify synced from ${p.name}` }) : null;
+  return { ...counts, verifyBatch: verify };
+}
+
+export async function deleteProvider(actor: Actor, id: string) {
+  const p = await loadProvider(id, actor.orgId);
+  const { n } = (await one(`SELECT (SELECT count(*) FROM mailboxes WHERE provider_id=$1) + (SELECT count(*) FROM domains WHERE provider_id=$1) AS n`, [id]))!;
+  if (Number(n) > 0) throw conflict('Provider still has domains or mailboxes; disable it instead');
+  await q(`DELETE FROM providers WHERE id=$1`, [id]);
+  await audit(actor, 'provider.delete', { type: 'provider', id }, { name: p.name });
+}
+
+export async function getProvider(orgId: string, id: string) {
+  const p = await one(`SELECT * FROM providers WHERE id=$1 AND org_id=$2`, [id, orgId], getPool());
+  if (!p) throw notFound('Provider');
+  return publicProvider(p);
+}
