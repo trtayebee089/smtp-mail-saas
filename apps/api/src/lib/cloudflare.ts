@@ -1,19 +1,21 @@
 import { ProviderError } from './errors.js';
+import { fqdn, type DnsProviderClient, type DnsRecord, type RecordInput, type Zone } from './dnsProviders/types.js';
 
 /**
- * Minimal Cloudflare DNS client (API v4).
+ * Cloudflare DNS client (API v4).
  *   GET  /user/tokens/verify
  *   GET  /zones?name=<domain>
- *   GET  /zones/:zone/dns_records?type=&name=&per_page=
+ *   GET  /zones/:zone/dns_records?type=&name=&per_page=&page=
  *   POST /zones/:zone/dns_records          { type, name, content, ttl, priority? }
  *   PUT  /zones/:zone/dns_records/:id      { type, name, content, ttl, priority? }
- *   DELETE /zones/:zone/dns_records/:id     (only used to roll back a record WE created)
+ *   DELETE /zones/:zone/dns_records/:id
  * Use an API token scoped to "Zone → DNS → Edit" for the zones you want automated (and "Zone → Read").
  */
 
-export type CfRecord = { id: string; type: string; name: string; content: string; priority?: number; ttl: number };
+export type CfRecord = DnsRecord;
 
-export class CloudflareClient {
+export class CloudflareClient implements DnsProviderClient {
+  readonly kind = 'cloudflare';
   constructor(private token: string, private fetchImpl: typeof fetch = fetch, private base = 'https://api.cloudflare.com/client/v4') {}
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -39,28 +41,43 @@ export class CloudflareClient {
     return data.result as T;
   }
 
+  private static norm(r: any): DnsRecord {
+    return { id: r.id, type: r.type, name: fqdn(r.name), content: r.content, priority: r.priority ?? undefined, ttl: r.ttl ?? 1 };
+  }
+
+  async verify() { return `Token ${(await this.call<{ status: string }>('GET', '/user/tokens/verify')).status}`; }
   verifyToken() { return this.call<{ id: string; status: string }>('GET', '/user/tokens/verify'); }
 
-  async findZone(domain: string): Promise<{ id: string; name: string; status: string } | null> {
-    const r = await this.call<any[]>('GET', `/zones?name=${encodeURIComponent(domain)}`);
-    return r[0] ? { id: r[0].id, name: r[0].name, status: r[0].status } : null;
+  async findZone(domain: string): Promise<Zone | null> {
+    // Walk up so a subdomain finds its parent zone.
+    const labels = fqdn(domain).split('.');
+    for (let i = 0; i < labels.length - 1; i++) {
+      const r = await this.call<any[]>('GET', `/zones?name=${encodeURIComponent(labels.slice(i).join('.'))}`);
+      if (r[0]) return { id: r[0].id, name: r[0].name, status: r[0].status };
+    }
+    return null;
   }
 
-  listRecords(zoneId: string, type: string, name: string) {
-    return this.call<CfRecord[]>('GET', `/zones/${zoneId}/dns_records?type=${type}&name=${encodeURIComponent(name)}&per_page=100`);
+  async listRecords(zone: Zone, type: string, name: string) {
+    return (await this.call<any[]>('GET', `/zones/${zone.id}/dns_records?type=${type}&name=${encodeURIComponent(fqdn(name))}&per_page=100`)).map(CloudflareClient.norm);
   }
 
-  createRecord(zoneId: string, r: { type: string; name: string; content: string; priority?: number }) {
-    return this.call<CfRecord>('POST', `/zones/${zoneId}/dns_records`, { ...r, ttl: 1 });
+  async listAll(zone: Zone) {
+    const out: DnsRecord[] = [];
+    for (let page = 1; page <= 50; page++) {
+      const r = await this.call<any[]>('GET', `/zones/${zone.id}/dns_records?per_page=500&page=${page}`);
+      out.push(...r.map(CloudflareClient.norm));
+      if (r.length < 500) break;
+    }
+    return out;
   }
 
-  updateRecord(zoneId: string, id: string, r: { type: string; name: string; content: string; priority?: number }) {
-    return this.call<CfRecord>('PUT', `/zones/${zoneId}/dns_records/${id}`, { ...r, ttl: 1 });
+  private body(r: RecordInput) {
+    return { type: r.type, name: fqdn(r.name), content: r.content, ttl: r.ttl ?? 1, ...(r.priority !== undefined ? { priority: r.priority } : {}) };
   }
-
-  deleteRecord(zoneId: string, id: string) {
-    return this.call<{ id: string }>('DELETE', `/zones/${zoneId}/dns_records/${id}`);
-  }
+  async createRecord(zone: Zone, r: RecordInput) { return CloudflareClient.norm(await this.call('POST', `/zones/${zone.id}/dns_records`, this.body(r))); }
+  async updateRecord(zone: Zone, id: string, r: RecordInput) { return CloudflareClient.norm(await this.call('PUT', `/zones/${zone.id}/dns_records/${id}`, this.body(r))); }
+  async deleteRecord(zone: Zone, id: string) { await this.call('DELETE', `/zones/${zone.id}/dns_records/${id}`); }
 }
 
 /** Cloudflare returns TXT content sometimes quoted / split into "..." "..." chunks; normalise for comparison. */

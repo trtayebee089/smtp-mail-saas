@@ -73,6 +73,17 @@ const schema = z.object({
   REPUTATION_AUTO_PAUSE: z.string().default('true').transform((v) => v === 'true'),
   REPUTATION_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(15).default(360),
   DNS_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(360),
+  // ---- Domain Connect (sync flow). Empty = not configured; see docs/DNS_CONNECT.md ----
+  /** Our Domain Connect service-provider id: a domain we control, e.g. "mailinfra.example.com". */
+  DOMAIN_CONNECT_PROVIDER_ID: z.string().default(''),
+  DOMAIN_CONNECT_PROVIDER_NAME: z.string().default('MailInfra'),
+  DOMAIN_CONNECT_SERVICE_ID: z.string().default('mailbox-auth'),
+  /** Domain hosting the public signing key (template syncPubKeyDomain) and the TXT host label under it. */
+  DOMAIN_CONNECT_KEY_DOMAIN: z.string().default(''),
+  DOMAIN_CONNECT_KEY_HOST: z.string().default('_dck1'),
+  /** PEM private key (\n escapes allowed) or a path to it. Generate with npm run domainconnect:setup. */
+  DOMAIN_CONNECT_PRIVATE_KEY: z.string().default(''),
+  DOMAIN_CONNECT_PRIVATE_KEY_FILE: z.string().default(''),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -3,38 +3,6 @@ import { api } from '../api';
 import { can, useMe } from '../App';
 import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
 
-/** Settings → DNS accounts (Cloudflare). Writes stay off until an owner turns them on. */
-export function DnsAccountsCard() {
-  const me = useMe();
-  const list = useQuery<any[]>('/api/dns-accounts');
-  const [adding, setAdding] = useState(false);
-  const [v, setV] = useState({ name: '', token: '' });
-  const { run, busy } = useAction();
-  return (
-    <div className="card" data-stagger>
-      <div className="card-h"><Icon.globe /><h3>DNS accounts (Cloudflare)</h3><span className="spacer" />{can(me, 'admin') && <button className="btn sm primary" onClick={() => setAdding(true)}><Icon.plus />Add account</button>}</div>
-      {list.data?.length ? <div className="table-wrap"><table className="t"><thead><tr><th>Name</th><th>Token</th><th>Domains</th><th>Writes</th><th /></tr></thead>
-        <tbody>{list.data.map((a) => (
-          <tr key={a.id}><td>{a.name}</td>
-            <td className="small">{a.last_verified_at ? <Pill value={a.last_verify_ok ? 'ok' : 'failed'} label={a.last_verify_ok ? 'verified' : 'invalid'} /> : <span className="muted">not verified</span>} <span className="muted">{a.last_verify_message ?? ''} {a.last_verified_at ? fmtAgo(a.last_verified_at) : ''}</span></td>
-            <td>{a.domains}</td>
-            <td><Pill value={a.allow_writes ? 'warning' : 'disabled'} label={a.allow_writes ? 'enabled' : 'read-only'} /></td>
-            <td className="nowrap">
-              {can(me, 'operator') && <button className="btn sm" disabled={busy} onClick={() => run(() => api<any>(`/api/dns-accounts/${a.id}/verify`, { method: 'POST' }), (r: any) => r.ok ? 'Token is active' : `Token check failed: ${r.error}`).then(list.reload)}><Icon.zap />Verify</button>}
-              {a.allow_writes && can(me, 'admin') && <button className="btn sm ghost" onClick={() => run(() => api(`/api/dns-accounts/${a.id}/writes`, { method: 'POST', body: { allow: false } }), 'DNS writes disabled').then(list.reload)}>Disable writes</button>}
-              {!a.allow_writes && me.role === 'owner' && <button className="btn sm danger" onClick={() => confirm('Allow approved DNS changes to be written to this Cloudflare account? Every change still needs explicit approval and is logged.') && run(() => api(`/api/dns-accounts/${a.id}/writes`, { method: 'POST', body: { allow: true } }), 'DNS writes enabled').then(list.reload)}>Enable writes</button>}
-            </td></tr>
-        ))}</tbody></table></div> : <Empty title="No DNS accounts">Add a Cloudflare API token scoped to Zone → DNS → Edit (and Zone → Read) for the zones you want automated.</Empty>}
-      <Modal open={adding} onClose={() => setAdding(false)} title="Add Cloudflare account" footer={<><button className="btn" onClick={() => setAdding(false)}>Cancel</button>
-        <button className="btn primary" disabled={busy || !v.name || v.token.length < 20} onClick={() => run(() => api('/api/dns-accounts', { method: 'POST', body: v }), 'Account added (read-only)').then((r) => { if (r) { setV({ name: '', token: '' }); setAdding(false); list.reload(); } })}>Add</button></>}>
-        <Field label="Name"><input className="input" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder="Cloudflare: sending domains" /></Field>
-        <Field label="API token" hint="Scoped token, not the global API key. Encrypted and write-only."><input className="input" type="password" autoComplete="off" value={v.token} onChange={(e) => setV({ ...v, token: e.target.value })} /></Field>
-        <Notice>New accounts start read-only. Plans can be reviewed straight away; an owner must enable writes before any change is applied.</Notice>
-      </Modal>
-    </div>
-  );
-}
-
 /** Provisioning → bulk allocation across domains. */
 export function BulkAllocationCard({ onApplied }: { onApplied: () => void }) {
   const me = useMe();

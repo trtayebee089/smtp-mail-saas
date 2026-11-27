@@ -4,6 +4,7 @@ import { closePool, q } from '../db/pool.js';
 import { migrate } from '../db/migrate.js';
 import { parseKeyRing } from '../lib/vault.js';
 import { runWarmupSweep } from '../services/warmup.js';
+import { runPush } from '../services/toolExport.js';
 import { systemActor } from '../services/audit.js';
 import { runDnsCheck } from '../services/domains.js';
 import { testMailbox } from '../services/mailboxes.js';
@@ -71,6 +72,7 @@ export function startWorkers() {
         return { queued: ds.length + ips.length };
       }
       if (job.name === 'warmup') return runWarmupSweep();
+      if (job.name === 'tool-push') return runPush(job.data.runId);
       if (job.name === 'rep-domain') return (await checkDomainReputation(job.data.orgId, job.data.id)).transitions;
       if (job.name === 'rep-ip') return (await checkIpReputation(job.data.orgId, job.data.id)).transitions;
       const rep = await runDnsCheck(job.data.orgId, job.data.domainId);

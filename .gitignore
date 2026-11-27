@@ -8,3 +8,6 @@ coverage/
 .claude/settings.local.json
 .mta/
 !.env.*.example
+
+# Domain Connect signing key (npm run domainconnect:setup)
+.domainconnect/

@@ -21,9 +21,11 @@ export async function registerScaleRoutes(app: FastifyInstance) {
 
   // ---- DNS accounts (Cloudflare) ----
   app.get('/api/dns-accounts', viewer, async (req) => dns.listDnsAccounts(actor(req).orgId));
-  app.post('/api/dns-accounts', admin, async (req) => dns.createDnsAccount(actor(req), z.object({ name: z.string().trim().min(2).max(80), token: z.string().min(20).max(500) }).parse(req.body)));
+  const credBody = z.object({ token: z.string().min(8).max(500).optional(), credentials: z.record(z.string().max(60), z.string().max(500)).optional() });
+  app.post('/api/dns-accounts', admin, async (req) =>
+    dns.createDnsAccount(actor(req), credBody.extend({ name: z.string().trim().min(2).max(80), kind: z.string().max(30).default('cloudflare') }).parse(req.body)));
   app.put('/api/dns-accounts/:id/token', admin, async (req) => {
-    await dns.setDnsAccountToken(actor(req), idParam.parse(req.params).id, z.object({ token: z.string().min(20).max(500) }).parse(req.body).token);
+    await dns.setDnsAccountToken(actor(req), idParam.parse(req.params).id, credBody.parse(req.body));
     return { ok: true };
   });
   app.post('/api/dns-accounts/:id/verify', operator, async (req) => dns.verifyDnsAccount(actor(req), idParam.parse(req.params).id));

@@ -16,6 +16,8 @@ const Reputation = lazy(() => import('./pages/Reputation'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
 const GoLive = lazy(() => import('./pages/GoLive'));
+const Dns = lazy(() => import('./pages/Dns'));
+const ConnectReturn = lazy(() => import('./pages/Dns').then((m) => ({ default: m.ConnectReturn })));
 
 export type Me = { id: string; email: string; name: string; role: 'owner' | 'admin' | 'operator' | 'viewer' };
 const MeCtx = createContext<Me | null>(null);
@@ -29,6 +31,7 @@ const NAV = [
   { to: '/golive', label: 'Go-live checklist', icon: Icon.flag, title: 'Go-live checklist', crumb: 'What still blocks the pilot, measured from live data' },
   { section: 'Infrastructure' },
   { to: '/domains', label: 'Domains', icon: Icon.globe, title: 'Domains', crumb: 'Inventory, DNS authentication and readiness' },
+  { to: '/dns', label: 'DNS', icon: Icon.dns, title: 'DNS', crumb: 'Automatic provider detection, Domain Connect and record management' },
   { to: '/mailboxes', label: 'Mailboxes', icon: Icon.mail, title: 'Mailboxes', crumb: 'Inventory, health and SMTP tests' },
   { to: '/provisioning', label: 'Provisioning', icon: Icon.rocket, title: 'Provisioning', crumb: 'Queue-based mailbox creation and verification' },
   { to: '/providers', label: 'Providers & SMTP', icon: Icon.server, title: 'Providers & SMTP', crumb: 'Provider adapters, SMTP defaults and limits' },
@@ -133,6 +136,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <Route path="/activity" element={<Activity />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/golive" element={<GoLive />} />
+              <Route path="/dns" element={<Dns />} />
+              <Route path="/dns/connect-return" element={<ConnectReturn />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
           </Suspense>

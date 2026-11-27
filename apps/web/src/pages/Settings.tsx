@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { api } from '../api';
 import { usePageEnter } from '../anim';
 import { can, useMe } from '../App';
-import { DnsAccountsCard } from './scaleCards';
+import { DnsAccountsCard, ToolAccountsCard } from './accountCards';
 import { Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
 
 export default function Settings() {
@@ -53,6 +53,7 @@ export default function Settings() {
         </div>
 
         <DnsAccountsCard />
+        <ToolAccountsCard />
 
         <div className="card" data-stagger>
           <div className="card-h"><Icon.key /><h3>API tokens (internal campaign tools)</h3><span className="spacer" /><button className="btn sm primary" onClick={() => setNewToken({ name: '', role: 'operator' })}><Icon.plus />Create token</button></div>

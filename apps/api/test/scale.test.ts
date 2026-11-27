@@ -65,7 +65,7 @@ function fakeCloudflare(zones: Record<string, CfRecord[]>) {
     if (path === '/zones') { const n = u.searchParams.get('name')!; return ok(zones[n] ? [{ id: `zone-${n}`, name: n, status: 'active' }] : []); }
     const mm = /^\/zones\/zone-([^/]+)\/dns_records(?:\/(.+))?$/.exec(path)!;
     const recs = zones[mm[1]];
-    if (m === 'GET') return ok(recs.filter((r) => r.type === u.searchParams.get('type') && r.name === u.searchParams.get('name')));
+    if (m === 'GET') return ok(recs.filter((r) => (!u.searchParams.get('type') || r.type === u.searchParams.get('type')) && (!u.searchParams.get('name') || r.name === u.searchParams.get('name'))));
     const body = init.body ? JSON.parse(String(init.body)) : {};
     if (m === 'POST') { const r = { id: crypto.randomUUID(), ttl: 1, ...body }; recs.push(r); return ok(r); }
     const i = recs.findIndex((r) => r.id === mm[2]);

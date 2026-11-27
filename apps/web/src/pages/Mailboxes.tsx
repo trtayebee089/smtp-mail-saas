@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { api, qs, type Paged } from '../api';
 import { useRowsIn, usePageEnter, gsap } from '../anim';
 import { can, useMe } from '../App';
+import { SendToToolModal } from './accountCards';
 import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, useAction, useQuery } from '../ui';
 
 const STATUSES = ['pending', 'provisioning', 'active', 'testing', 'warning', 'failed', 'paused', 'disabled'];
@@ -33,6 +34,9 @@ export default function Mailboxes() {
   };
   const sortBy = (k: string) => setF((x) => ({ ...x, sort: k, dir: x.sort === k && x.dir === 'desc' ? 'asc' : 'desc' }));
   const exportUrl = `/api/mailboxes/export.csv${qs({ search: f.search, status: f.status, domainId: f.domainId, providerId: f.providerId, authStatus: f.authStatus })}`;
+  // Tool layouts: the selection if any, otherwise the provider/status filter. Password columns are always empty.
+  const toolCsv = (fmt: string) => `/api/mailboxes/export/${fmt}.csv${qs(selected.size ? { ids: [...selected].join(',') } : { providerId: f.providerId, status: f.status })}`;
+  const [sending, setSending] = useState(false);
 
   return (
     <div className="page stack" ref={ref}>
@@ -47,7 +51,15 @@ export default function Mailboxes() {
           <select className="select" value={f.domainId} onChange={(e) => setF({ ...f, domainId: e.target.value, page: 1 })}><option value="">All domains</option>{domains.data?.items.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
           <select className="select" value={f.providerId} onChange={(e) => setF({ ...f, providerId: e.target.value, page: 1 })}><option value="">All providers</option>{providers.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
           <span className="spacer" />
-          <a className="btn" href={exportUrl}><Icon.download />Export CSV</a>
+          <details className="menu">
+            <summary className="btn"><Icon.download />Export</summary>
+            <div className="menu-list">
+              <a href={exportUrl}><b>Inventory CSV</b><span>settings and health</span></a>
+              <a href={toolCsv('instantly')}><b>Instantly layout</b><span>password columns left empty</span></a>
+              <a href={toolCsv('smartlead')}><b>Smartlead layout</b><span>password column left empty</span></a>
+            </div>
+          </details>
+          {can(me, 'operator') && <button className="btn" onClick={() => setSending(true)}><Icon.send />Send to tool{selected.size ? ` (${selected.size})` : ''}</button>}
           {can(me, 'operator') && <>
             <button className="btn" onClick={() => setImporting(true)}><Icon.upload />Import CSV</button>
             <button className="btn primary" onClick={() => setAdding(true)}><Icon.plus />Register mailbox</button>
@@ -94,7 +106,8 @@ export default function Mailboxes() {
         </div>
         {list.data && <Pager page={f.page} pageSize={pageSize} total={list.data.total} onPage={(p) => setF({ ...f, page: p })} />}
       </div>
-      <Notice tone="plain">Passwords are encrypted at rest (AES-256-GCM) and never shown, exported or logged. The CSV export contains connection settings and health only.</Notice>
+      <Notice tone="plain">Passwords are encrypted at rest (AES-256-GCM) and never shown, exported or logged. CSV exports, including the Instantly and Smartlead layouts, never contain passwords. To move mailboxes into those tools with their logins, use <b>Send to tool</b>: the server sends them straight to the tool's API.</Notice>
+      {sending && <SendToToolModal open onClose={() => setSending(false)} mailboxIds={[...selected]} providerId={f.providerId} providers={providers.data ?? []} />}
 
       <RegisterMailbox open={adding} onClose={() => setAdding(false)} providers={providers.data ?? []} onDone={() => { setAdding(false); list.reload(); }} />
       <ImportMailboxes open={importing} onClose={() => setImporting(false)} providers={providers.data ?? []} onDone={list.reload} />

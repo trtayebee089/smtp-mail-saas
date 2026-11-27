@@ -17,7 +17,8 @@
     "test": "vitest run",
     "sandbox:smtp": "tsx src/cli/dev-smtp-sandbox.ts",
     "dkim:export": "tsx src/cli/export-opendkim.ts",
-    "mta:check": "tsx src/cli/mta-check.ts"
+    "mta:check": "tsx src/cli/mta-check.ts",
+    "domainconnect:setup": "tsx src/cli/domainconnect-setup.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",

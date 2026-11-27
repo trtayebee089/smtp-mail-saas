@@ -10,7 +10,7 @@ import { one, q, type Db } from '../db/pool.js';
  * (the SMTP probe and provider adapters). No route serialises a secret.
  */
 
-export type CredentialKind = 'smtp_password' | 'provider_api_token' | 'provider_db_url' | 'dkim_private_key' | 'dns_api_token' | 'imap_password';
+export type CredentialKind = 'smtp_password' | 'provider_api_token' | 'provider_db_url' | 'dkim_private_key' | 'dns_api_token' | 'imap_password' | 'tool_api_key';
 
 type KeyRing = { active: string; keys: Map<string, Buffer> };
 let ring: KeyRing | null = null;

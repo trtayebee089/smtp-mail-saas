@@ -80,7 +80,7 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET/POST | `/api/warmup`, `/api/warmup/start`, `/api/warmup/stop` | Health-gated daily-limit ramp for new mailboxes |
 | POST | `/api/mailboxes/import` with `dryRun: true` | Credentials CSV preview: column mapping and per-row results, nothing saved |
 
-Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md). Pilot readiness and deployment: [docs/M6_STATUS.md](docs/M6_STATUS.md).
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md). Pilot readiness and deployment: [docs/M6_STATUS.md](docs/M6_STATUS.md). Automatic DNS connection (auto-detect, Domain Connect), DNS record management and Instantly/Smartlead export: [docs/M7_STATUS.md](docs/M7_STATUS.md) and [docs/DNS_CONNECT.md](docs/DNS_CONNECT.md).
 
 ### Production
 

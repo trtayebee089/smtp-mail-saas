@@ -13,6 +13,7 @@ import { registerSendingRoutes } from './routes/sending.js';
 import { registerPilotRoutes } from './routes/pilot.js';
 import { registerScaleRoutes } from './routes/scale.js';
 import { registerGoLiveRoutes } from './routes/golive.js';
+import { registerConnectRoutes } from './routes/connect.js';
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
@@ -64,6 +65,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await registerPilotRoutes(app);
   await registerScaleRoutes(app);
   await registerGoLiveRoutes(app);
+  await registerConnectRoutes(app);
 
   // Serve the built admin panel (apps/web/dist) in production.
   const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
