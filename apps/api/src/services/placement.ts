@@ -32,7 +32,7 @@ export async function createSeed(actor: Actor, s: { email: string; providerLabel
   const email = s.email.trim().toLowerCase();
   return withTx(async (db) => {
     if (await one(`SELECT 1 FROM seed_inboxes WHERE org_id=$1 AND email=$2`, [actor.orgId, email], db)) throw conflict('Seed inbox already exists');
-    const cred = await storeSecret(db, actor.orgId, 'smtp_password', s.password);
+    const cred = await storeSecret(db, actor.orgId, 'imap_password', s.password);
     const row = await one(
       `INSERT INTO seed_inboxes (org_id, email, provider_label, imap_host, imap_port, imap_username, credential_id, spam_folders)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,

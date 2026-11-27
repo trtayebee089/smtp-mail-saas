@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { api, type Paged } from '../api';
 import { GrowBar, usePageEnter, CountUp } from '../anim';
 import { can, useMe } from '../App';
+import { BulkAllocationCard } from './scaleCards';
 import { Drawer, Empty, Field, fmtAgo, Icon, Notice, Pill, useAction, useQuery } from '../ui';
 
 /** Turns "First Last" lines (or bare local parts) into mailbox specs, using a chosen address pattern. */
@@ -87,6 +88,8 @@ export default function Provisioning() {
           </div>
         </div>
       </div>
+
+      <BulkAllocationCard onApplied={() => { batches.reload(); domains.reload(); }} />
 
       <div className="card" data-stagger>
         <div className="card-h"><h3>Batches</h3><span className="spacer" /><span className="muted small">Live progress · refreshes every 2.5s</span></div>

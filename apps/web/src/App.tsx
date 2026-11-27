@@ -12,6 +12,7 @@ const Providers = lazy(() => import('./pages/Providers'));
 const Suppressions = lazy(() => import('./pages/Suppressions'));
 const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Pilot = lazy(() => import('./pages/Pilot'));
+const Reputation = lazy(() => import('./pages/Reputation'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
 
@@ -29,6 +30,7 @@ const NAV = [
   { to: '/mailboxes', label: 'Mailboxes', icon: Icon.mail, title: 'Mailboxes', crumb: 'Inventory, health and SMTP tests' },
   { to: '/provisioning', label: 'Provisioning', icon: Icon.rocket, title: 'Provisioning', crumb: 'Queue-based mailbox creation and verification' },
   { to: '/providers', label: 'Providers & SMTP', icon: Icon.server, title: 'Providers & SMTP', crumb: 'Provider adapters, SMTP defaults and limits' },
+  { to: '/reputation', label: 'Reputation', icon: Icon.shield, title: 'Reputation', crumb: 'Blocklists, PTR and listing events' },
   { section: 'Sending' },
   { to: '/campaigns', label: 'Campaigns', icon: Icon.play, title: 'Campaigns', crumb: 'Permission-based sending with enforced limits' },
   { to: '/pilot', label: 'Pilot & placement', icon: Icon.gauge, title: 'Pilot & placement', crumb: 'Seed inbox placement, go/no-go checks and scaling' },
@@ -124,6 +126,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <Route path="/providers" element={<Providers />} />
               <Route path="/campaigns" element={<Campaigns />} />
               <Route path="/pilot" element={<Pilot />} />
+              <Route path="/reputation" element={<Reputation />} />
               <Route path="/suppressions" element={<Suppressions />} />
               <Route path="/activity" element={<Activity />} />
               <Route path="/settings" element={<Settings />} />

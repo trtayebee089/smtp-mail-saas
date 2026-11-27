@@ -71,6 +71,11 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET/POST | `/api/pilot/placement-tests`, `…/:id/check`, `…/:id/cancel` | Inbox-placement tests and results |
 | GET | `/api/pilot/report`, `/api/pilot/report.md`, `/api/pilot/report.csv?level=mailbox\|domain` | Pilot report, go/no-go checks and scaling projection |
 
-Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md).
+| GET | `/api/domains/:id/dns-plan` · POST `/api/domains/:id/dns-apply` · POST `/api/dns-changes/:id/rollback` | Cloudflare DNS plan / approved apply / rollback |
+| GET/POST | `/api/domains/:id/dkim` | DKIM keys (public parts only; private keys via `npm run dkim:export` on the mail server) |
+| GET | `/api/reputation` · POST `/api/reputation/check` | Blocklist, PTR and listing events |
+| POST | `/api/provisioning/allocation/plan` · `/apply` | Spread real identities across domains with free capacity |
+
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md).
 
 The GreenMail container in `docker-compose.yml` is a dev/test IMAP+SMTP server; the pilot integration tests use it and are skipped when it isn't running.

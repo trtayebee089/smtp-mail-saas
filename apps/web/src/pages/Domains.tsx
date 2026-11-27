@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { api, qs, type Paged } from '../api';
 import { useRowsIn, usePageEnter } from '../anim';
 import { can, useMe } from '../App';
+import { DkimKeys, DnsAutomation } from './domainDns';
 import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, ScoreRing, useAction, useQuery } from '../ui';
 
 const STATUSES = ['pending', 'configuring', 'active', 'warning', 'suspended', 'failed'];
@@ -162,7 +163,13 @@ function DomainDrawer({ id, onClose, providers, onChanged }: { id: string | null
             </div>
           );
         })}
-        <Notice tone="plain">DNS records are never changed automatically. Apply these changes at your DNS provider, then run the check again. Propagation can take minutes to hours.</Notice>
+        <Notice tone="plain">DNS records only change when you apply them yourself at your DNS provider, or when an admin approves a plan under DNS automation below. Run the check again afterwards. Propagation can take minutes to hours.</Notice>
+
+        <div className="section-title">DNS automation (Cloudflare)</div>
+        <DnsAutomation domain={d} onChanged={() => { reload(); onChanged(); }} />
+
+        <div className="section-title">DKIM keys (own MTA)</div>
+        <DkimKeys domain={d} onChanged={() => { reload(); onChanged(); }} />
 
         <div className="section-title">Details</div>
         {!edit ? <>

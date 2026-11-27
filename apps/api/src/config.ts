@@ -66,6 +66,12 @@ const schema = z.object({
   PILOT_MIN_PLACEMENT_SAMPLE: z.coerce.number().int().min(1).default(30),
   PILOT_MIN_AUTH_SAMPLE: z.coerce.number().int().min(1).default(20),
   PILOT_PARITY_POINTS: z.coerce.number().min(0).max(100).default(5),
+  // ---- Reputation (M4) ----
+  /** Resolvers for blocklist lookups. Spamhaus refuses public resolvers (1.1.1.1/8.8.8.8): use your own resolver or a DQS key. */
+  DNSBL_RESOLVERS: z.string().default(''),
+  SPAMHAUS_DQS_KEY: z.string().default(''),
+  REPUTATION_AUTO_PAUSE: z.string().default('true').transform((v) => v === 'true'),
+  REPUTATION_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(15).default(360),
   DNS_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(360),
 });
 
@@ -90,5 +96,6 @@ export const config = {
   requiredDnsChecks: csv(env.PROVISIONING_REQUIRED_DNS) as Array<'mx' | 'spf' | 'dkim' | 'dmarc'>,
   authorizedTestRecipients: csv(env.AUTHORIZED_TEST_RECIPIENTS).map((e) => e.toLowerCase()),
   dnsResolvers: csv(env.DNS_RESOLVERS),
+  dnsblResolvers: csv(env.DNSBL_RESOLVERS),
 };
 export type AppConfig = typeof config;

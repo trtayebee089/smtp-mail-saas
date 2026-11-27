@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { api } from '../api';
 import { usePageEnter } from '../anim';
 import { can, useMe } from '../App';
+import { DnsAccountsCard } from './scaleCards';
 import { Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
 
 export default function Settings() {
@@ -50,6 +51,8 @@ export default function Settings() {
                 <td>{u.id !== me.id && (me.role === 'owner' || !['admin', 'owner'].includes(u.role)) && <button className="btn sm ghost" onClick={() => run(() => api(`/api/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled_at } }), u.disabled_at ? 'User enabled' : 'User disabled').then(users.reload)}>{u.disabled_at ? 'Enable' : 'Disable'}</button>}</td></tr>
             ))}</tbody></table></div>
         </div>
+
+        <DnsAccountsCard />
 
         <div className="card" data-stagger>
           <div className="card-h"><Icon.key /><h3>API tokens (internal campaign tools)</h3><span className="spacer" /><button className="btn sm primary" onClick={() => setNewToken({ name: '', role: 'operator' })}><Icon.plus />Create token</button></div>

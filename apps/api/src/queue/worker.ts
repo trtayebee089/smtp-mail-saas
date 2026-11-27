@@ -10,6 +10,7 @@ import { runProvisioningJob } from '../services/provisioning.js';
 import { processMessage } from '../services/sending.js';
 import { pollMailboxForReports } from '../services/imapPoller.js';
 import { checkPlacement } from '../services/placement.js';
+import { checkDomainReputation, checkIpReputation } from '../services/reputation.js';
 import { closeQueues, enqueueDnsCheck, enqueueMessages, enqueuePlacementCheck, enqueueProvisioning, queue, QUEUE_NAMES, redis } from './queues.js';
 
 /**
@@ -59,6 +60,17 @@ export function startWorkers() {
         for (const r of rows) await enqueueDnsCheck(r.org_id, r.id);
         return { queued: rows.length };
       }
+      if (job.name === 'rep-sweep') {
+        const ds = await q(`SELECT id, org_id FROM domains`);
+        const ips = await q(`SELECT id, org_id FROM sending_ips`);
+        await queue(QUEUE_NAMES.dns).addBulk([
+          ...ds.map((d) => ({ name: 'rep-domain', data: { orgId: d.org_id, id: d.id }, opts: { jobId: `rep-d-${d.id}-${Math.floor(Date.now() / 60000)}` } })),
+          ...ips.map((i) => ({ name: 'rep-ip', data: { orgId: i.org_id, id: i.id }, opts: { jobId: `rep-i-${i.id}-${Math.floor(Date.now() / 60000)}` } })),
+        ]);
+        return { queued: ds.length + ips.length };
+      }
+      if (job.name === 'rep-domain') return (await checkDomainReputation(job.data.orgId, job.data.id)).transitions;
+      if (job.name === 'rep-ip') return (await checkIpReputation(job.data.orgId, job.data.id)).transitions;
       const rep = await runDnsCheck(job.data.orgId, job.data.domainId);
       return { score: rep.score };
     },
@@ -141,6 +153,7 @@ async function main() {
   } else {
     await queue(QUEUE_NAMES.bounces).removeJobScheduler('bounce-sweep').catch(() => undefined);
   }
+  await queue(QUEUE_NAMES.dns).upsertJobScheduler('reputation-sweep', { every: config.REPUTATION_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'rep-sweep', data: {} });
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('dns-sweep', { every: config.DNS_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
   log('workers started', { concurrency: config.PROVISIONING_CONCURRENCY, ratePerMinute: config.PROVISIONING_RATE_PER_MINUTE });
   const shutdown = async () => {

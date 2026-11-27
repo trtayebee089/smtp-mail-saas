@@ -15,7 +15,8 @@
     "keys:generate": "tsx src/cli/generate-key.ts",
     "keys:rotate": "tsx src/cli/rotate-credentials.ts",
     "test": "vitest run",
-    "sandbox:smtp": "tsx src/cli/dev-smtp-sandbox.ts"
+    "sandbox:smtp": "tsx src/cli/dev-smtp-sandbox.ts",
+    "dkim:export": "tsx src/cli/export-opendkim.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",
