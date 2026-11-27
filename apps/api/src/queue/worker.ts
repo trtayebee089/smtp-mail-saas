@@ -7,7 +7,9 @@ import { systemActor } from '../services/audit.js';
 import { runDnsCheck } from '../services/domains.js';
 import { testMailbox } from '../services/mailboxes.js';
 import { runProvisioningJob } from '../services/provisioning.js';
-import { closeQueues, enqueueDnsCheck, enqueueProvisioning, queue, QUEUE_NAMES, redis } from './queues.js';
+import { processMessage } from '../services/sending.js';
+import { pollMailboxForReports } from '../services/imapPoller.js';
+import { closeQueues, enqueueDnsCheck, enqueueMessages, enqueueProvisioning, queue, QUEUE_NAMES, redis } from './queues.js';
 
 /**
  * Worker process. Run one or many (horizontal scaling): BullMQ distributes jobs, the limiter is global
@@ -62,11 +64,52 @@ export function startWorkers() {
     { connection: redis(), concurrency: 4, limiter: { max: 120, duration: 60_000 } },
   );
 
-  for (const w of [provisioning, tests, dns]) {
+  const send = new Worker(
+    QUEUE_NAMES.send,
+    async (job: Job) => {
+      if (job.name === 'sweep') return sweepOrphanedMessages();
+      const out = await processMessage(job.data.messageId);
+      // Held (limit/spacing/mailbox unavailable) and retry outcomes are rescheduled as new delayed jobs.
+      if (out.outcome === 'held' || out.outcome === 'retry') await enqueueMessages([{ id: job.data.messageId, attempt: 0, at: out.until }]);
+      if (out.outcome !== 'skipped') log('send', { messageId: job.data.messageId, outcome: out.outcome, ...('reason' in out ? { reason: out.reason.slice(0, 160) } : {}) });
+      return out;
+    },
+    { connection: redis(), concurrency: config.SEND_CONCURRENCY, limiter: { max: config.SEND_RATE_PER_MINUTE, duration: 60_000 } },
+  );
+
+  const bounces = new Worker(
+    QUEUE_NAMES.bounces,
+    async (job: Job) => {
+      if (job.name === 'sweep') {
+        const rows = await q(`SELECT id FROM mailboxes WHERE imap_host IS NOT NULL AND credential_id IS NOT NULL AND status NOT IN ('disabled')
+                              AND id IN (SELECT DISTINCT mailbox_id FROM messages WHERE sent_at > now() - interval '30 days')`);
+        await queue(QUEUE_NAMES.bounces).addBulk(rows.map((r) => ({ name: 'poll', data: { mailboxId: r.id }, opts: { jobId: `poll-${r.id}-${Math.floor(Date.now() / 60000)}`, attempts: 1 } })));
+        return { queued: rows.length };
+      }
+      return pollMailboxForReports(job.data.mailboxId);
+    },
+    { connection: redis(), concurrency: 3 },
+  );
+
+  for (const w of [provisioning, tests, dns, send, bounces]) {
     w.on('failed', (job, err) => log('job failed', { queue: w.name, id: job?.id, err: err.message }));
     w.on('error', (err) => log('worker error', { queue: w.name, err: err.message }));
   }
-  return [provisioning, tests, dns];
+  return [provisioning, tests, dns, send, bounces];
+}
+
+/**
+ * Re-enqueue due messages that have no job (e.g. Redis lost its data). Runs only when the send queue is empty,
+ * so it never duplicates a large healthy backlog.
+ */
+export async function sweepOrphanedMessages() {
+  const c = await queue(QUEUE_NAMES.send).getJobCounts('waiting', 'delayed', 'active', 'prioritized');
+  if ((c.waiting ?? 0) + (c.delayed ?? 0) + (c.active ?? 0) + (c.prioritized ?? 0) > 1) return { skipped: 'queue not empty' };
+  const rows = await q(
+    `SELECT x.id, x.next_attempt_at FROM messages x LEFT JOIN campaigns c ON c.id=x.campaign_id
+     WHERE x.status IN ('queued','deferred') AND (c.id IS NULL OR c.status IN ('queued','sending')) LIMIT 20000`);
+  await enqueueMessages(rows.map((r) => ({ id: r.id, attempt: 0, at: new Date(r.next_attempt_at) })));
+  return { requeued: rows.length };
 }
 
 /** Re-enqueue DB jobs that are live but may have been lost from Redis (e.g. Redis restarted without persistence). */
@@ -81,6 +124,12 @@ async function main() {
   await migrate((m) => log(`migrate: ${m}`));
   const workers = startWorkers();
   await recoverLiveJobs();
+  await queue(QUEUE_NAMES.send).upsertJobScheduler('send-sweep', { every: 5 * 60_000 }, { name: 'sweep', data: {} });
+  if (config.BOUNCE_POLLING_ENABLED) {
+    await queue(QUEUE_NAMES.bounces).upsertJobScheduler('bounce-sweep', { every: config.BOUNCE_POLL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
+  } else {
+    await queue(QUEUE_NAMES.bounces).removeJobScheduler('bounce-sweep').catch(() => undefined);
+  }
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('dns-sweep', { every: config.DNS_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
   log('workers started', { concurrency: config.PROVISIONING_CONCURRENCY, ratePerMinute: config.PROVISIONING_RATE_PER_MINUTE });
   const shutdown = async () => {

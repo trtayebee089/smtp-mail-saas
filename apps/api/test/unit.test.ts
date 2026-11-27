@@ -124,3 +124,50 @@ describe('Maildoso mapping', () => {
     expect(mapMaildosoAccount({ id: 1, email_account: 'b@x.com', status: 'suspended_domain_expired' }).state).toBe('inactive');
   });
 });
+
+import { classifySmtpError, backoffMs } from '../src/lib/smtpClassify.js';
+import { parseReport } from '../src/lib/bounceParser.js';
+import { signUnsubscribe, verifyUnsubscribe } from '../src/lib/unsubscribe.js';
+import { composeMessage } from '../src/lib/compose.js';
+
+describe('SMTP outcome classification', () => {
+  it('maps codes to actions', () => {
+    expect(classifySmtpError({ responseCode: 550, response: '550 5.1.1 <x@y>: User unknown' }).kind).toBe('hard_bounce');
+    expect(classifySmtpError({ responseCode: 550, response: '550 No such user here' }).kind).toBe('hard_bounce');
+    expect(classifySmtpError({ responseCode: 554, response: '554 5.7.1 Message rejected as spam' }).kind).toBe('rejected');
+    expect(classifySmtpError({ responseCode: 550, response: '550 5.7.1 Recipient address rejected: user unknown in policy' }).kind).toBe('rejected');
+    expect(classifySmtpError({ responseCode: 451, response: '451 4.7.1 greylisted' }).kind).toBe('temporary');
+    expect(classifySmtpError({ code: 'ETIMEDOUT', message: 'timeout' }).kind).toBe('temporary');
+    expect(classifySmtpError({ code: 'EAUTH', responseCode: 535, response: '535 bad creds' }).kind).toBe('auth');
+    expect([1, 2, 3, 4, 5, 9].map((a) => backoffMs(a) / 60000)).toEqual([5, 30, 120, 360, 720, 720]);
+  });
+});
+
+describe('bounce parser fallbacks', () => {
+  it('parses an Exim-style plain-text failure notice', () => {
+    const raw = 'From: Mail Delivery System <Mailer-Daemon@mx.example>\nSubject: Mail delivery failed: returning message to sender\n\nThis message was created automatically.\nA message that you sent could not be delivered. The following address(es) failed:\n\n  nobody@rcpt.example\n    host mx.rcpt.example said: 550 5.1.1 User unknown\n';
+    expect(parseReport(raw)).toMatchObject({ kind: 'dsn', fallback: true, recipients: [{ recipient: 'nobody@rcpt.example', status: '5.1.1', severity: 'hard' }] });
+  });
+  it('ignores ordinary replies', () => {
+    expect(parseReport('From: a@b.c\nSubject: Re: hello\n\nThanks!').kind).toBe('unrecognised');
+  });
+});
+
+describe('unsubscribe tokens and composition', () => {
+  it('signs and rejects tampered tokens', () => {
+    const t = signUnsubscribe({ o: 'org', e: 'a@b.example', c: 'c1', m: 'm1' });
+    expect(verifyUnsubscribe(t)).toEqual({ o: 'org', e: 'a@b.example', c: 'c1', m: 'm1' });
+    const [body, sig] = t.split('.');
+    const forged = Buffer.from(JSON.stringify({ o: 'org', e: 'victim@b.example' })).toString('base64url');
+    expect(verifyUnsubscribe(`${forged}.${sig}`)).toBeNull();
+    expect(verifyUnsubscribe(`${body}.x${sig.slice(1)}`)).toBeNull();
+  });
+  it('escapes variables in HTML and adds the footer', () => {
+    const m = composeMessage({ messageId: 'id-1', from: { name: 'Acme', address: 's@acme.example' }, to: { address: 'r@x.example' }, subject: 'Hi {{name}}\r\nBcc: evil',
+      text: 'Hi {{first_name}}', html: '<p>Hi {{first_name}}</p>', vars: { first_name: '<script>x</script>' }, unsubscribeUrl: 'https://u.example/u/t', physicalAddress: '1 Road, City' });
+    expect(m.html).toContain('&lt;script&gt;');
+    expect(m.subject).not.toMatch(/[\r\n]/);
+    expect(m.text).toContain('1 Road, City');
+    expect((m.headers as any)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+  });
+});

@@ -6,6 +6,8 @@ export const QUEUE_NAMES = {
   provisioning: 'provisioning',
   mailboxTests: 'mailbox-tests',
   dns: 'dns-checks',
+  send: 'send',
+  bounces: 'bounce-poll',
 } as const;
 
 let connection: Redis | null = null;
@@ -53,6 +55,20 @@ export async function enqueueMailboxTests(orgId: string, mailboxIds: string[]) {
 
 export async function enqueueDnsCheck(orgId: string, domainId: string) {
   await queue(QUEUE_NAMES.dns).add('check', { orgId, domainId }, { jobId: `dns-${domainId}-${Math.floor(Date.now() / 60000)}`, attempts: 2, backoff: { type: 'fixed', delay: 60_000 } });
+}
+
+/**
+ * Enqueue message sends, delayed until each message's next_attempt_at. Duplicate jobs for one message are harmless:
+ * the worker claims the message row atomically, so only one delivery attempt happens.
+ */
+export async function enqueueMessages(list: Array<{ id: string; attempt: number; at: Date }>) {
+  const nonce = Date.now();
+  for (let i = 0; i < list.length; i += 500) {
+    await queue(QUEUE_NAMES.send).addBulk(list.slice(i, i + 500).map((m) => ({
+      name: 'send', data: { messageId: m.id },
+      opts: { jobId: `msg-${m.id}-${m.at.getTime()}-${nonce}`, delay: Math.max(0, m.at.getTime() - Date.now()), attempts: 1 },
+    })));
+  }
 }
 
 export async function queueCounts() {

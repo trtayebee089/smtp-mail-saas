@@ -93,7 +93,7 @@ export default function Dashboard() {
                   <Mini label="Messages sent" v={data.sending.sent} /><Mini label="Accepted" v={data.sending.accepted} />
                   <Mini label="Hard bounce rate" v={data.sending.hardBounceRate} suffix="%" /><Mini label="Complaint rate" v={data.sending.complaintRate} suffix="%" decimals={2} />
                 </div>
-              ) : <Notice tone="plain">Sending metrics come from the Milestone 2 sending engine. No placeholder numbers are shown. {data.sending.note}</Notice>}
+              ) : <Notice tone="plain">No sending events in this range. No placeholder numbers are shown. {data.sending.note}</Notice>}
             </div>
           </div>
           <div className="card" data-stagger>

@@ -20,7 +20,7 @@ export default function Suppressions() {
   useRowsIn(body, list.data);
   return (
     <div className="page stack" ref={ref}>
-      <Notice tone="plain">A recipient who unsubscribed, hard-bounced or complained is never sent another campaign message. The sending engine (Milestone 2) checks this list before every send, and the internal API exposes <span className="mono">POST /api/suppressions/check</span> now.</Notice>
+      <Notice tone="plain">A recipient who unsubscribed, hard-bounced or complained is never sent another campaign message. The sending engine checks this list before every send. Unsubscribes, hard bounces and complaints are added automatically.</Notice>
       <div className="card" data-stagger>
         <div className="toolbar">
           <input className="input" style={{ width: 240 }} placeholder="Search email" value={f.search} onChange={(e) => setF({ ...f, search: e.target.value, page: 1 })} />

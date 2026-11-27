@@ -121,7 +121,7 @@ export async function dashboard(orgId: string, f: AnalyticsFilter) {
       hardBounceRate: pct(ev!.hard_bounces, ev!.accepted),
       complaintRate: pct(ev!.complaints, ev!.accepted),
       volumeByDomain, volumeByMailbox,
-      note: 'Populated by the sending engine (Milestone 2). "Accepted" means the SMTP server accepted the message; it is not proof of delivery.',
+      note: '"Accepted" means the SMTP server accepted the message; it is not proof of delivery.',
     },
     errors,
   };

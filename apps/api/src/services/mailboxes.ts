@@ -17,7 +17,7 @@ const PUBLIC_COLS = `
   m.id, m.email, m.local_part, m.first_name, m.last_name, m.external_id, m.domain_id, m.provider_id,
   m.smtp_host, m.smtp_port, m.smtp_security, m.smtp_username, (m.credential_id IS NOT NULL) AS has_credential,
   m.imap_host, m.imap_port, m.status, m.auth_status, m.sending_status, m.daily_limit,
-  CASE WHEN m.sent_today_date = current_date THEN m.sent_today ELSE 0 END AS sent_today,
+  CASE WHEN m.sent_today_date = (now() AT TIME ZONE 'utc')::date THEN m.sent_today ELSE 0 END AS sent_today,
   m.last_test_at, m.last_success_test_at, m.last_error, m.paused_reason, m.created_at, m.updated_at,
   d.name AS domain_name, p.name AS provider_name, p.kind AS provider_kind`;
 const FROM = `FROM mailboxes m JOIN domains d ON d.id = m.domain_id JOIN providers p ON p.id = m.provider_id`;

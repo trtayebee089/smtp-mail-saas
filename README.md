@@ -57,5 +57,14 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET | `/api/provisioning/batches/:id` | Batch progress |
 | GET | `/api/dashboard`, `/api/capacity` | Metrics from real records |
 | GET | `/health/live`, `/health/ready` | Liveness / readiness (DB + Redis) |
+| GET | `/api/v1/mailboxes/sendable` | Mailboxes authorised to send, with today's remaining capacity |
+| GET | `/api/v1/limits?mailboxIds=a,b` | Per-mailbox and per-domain daily usage and limits (UTC) |
+| POST | `/api/v1/recipients/validate` | Syntax, duplicate and suppression check for a list |
+| POST | `/api/v1/campaigns` | Create a campaign (`consentConfirmed: true`, `consentBasis`, `physicalAddress`, `mailboxIds`, `recipients`, `start`) |
+| GET | `/api/v1/campaigns/:id`, `/api/v1/campaigns/:id/messages` | Campaign status, rates and per-message results |
+| POST | `/api/v1/campaigns/:id/start \| pause \| resume \| cancel` | Campaign control |
+| POST | `/api/v1/send` | Test message, only to `AUTHORIZED_TEST_RECIPIENTS`, with an `idempotencyKey` |
+| POST | `/api/v1/inbound/raw` | Ingest a raw DSN or ARF report |
+| GET/POST | `/u/:token` | Public unsubscribe page and RFC 8058 one-click |
 
-The send and campaign endpoints (`/api/v1/send`, campaign status) are Milestone 2. See [docs/M1_STATUS.md](docs/M1_STATUS.md).
+Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md).

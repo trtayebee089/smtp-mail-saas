@@ -13,3 +13,8 @@ process.env.AUTHORIZED_TEST_RECIPIENTS = 'seed@test.example';
 process.env.LOG_LEVEL = 'silent';
 // Tests measure correctness, not provider pacing; the limiter itself is BullMQ's (configured in worker.ts).
 process.env.PROVISIONING_RATE_PER_MINUTE = '100000';
+process.env.UNSUBSCRIBE_SECRET = 'test-unsubscribe-secret-0123456789abcdef';
+process.env.PUBLIC_BASE_URL = 'https://unsub.test.example';
+process.env.SEND_MIN_INTERVAL_SECONDS = '0';
+process.env.SEND_MAX_ATTEMPTS = '3';
+process.env.MAILBOX_PAUSE_AFTER_REJECTIONS = '3';

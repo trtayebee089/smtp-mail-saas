@@ -27,13 +27,16 @@
     "csv-stringify": "^6.5.2",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",
+    "imapflow": "^1.7.8",
     "ioredis": "^5.4.2",
+    "nodemailer": "^6.10.1",
     "pg": "^8.13.1",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.10.2",
+    "@types/nodemailer": "^6.4.24",
     "@types/pg": "^8.11.10",
     "@types/smtp-server": "^3.5.10",
     "selfsigned": "^2.4.1",

@@ -36,6 +36,24 @@ const schema = z.object({
   /** Dev only (local sandbox SMTP with a self-signed cert). Refused in production. */
   SMTP_PROBE_ALLOW_INVALID_CERTS: z.string().default('false').transform((v) => v === 'true'),
   DNS_RESOLVERS: z.string().default('1.1.1.1,8.8.8.8'),
+  // ---- Sending (M2) ----
+  /** Public origin used in unsubscribe links; must be reachable by recipients. */
+  PUBLIC_BASE_URL: z.string().url().default('http://localhost:4100'),
+  /** HMAC secret for unsubscribe tokens (min 32 chars). */
+  UNSUBSCRIBE_SECRET: z.string().default(''),
+  SEND_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
+  SEND_RATE_PER_MINUTE: z.coerce.number().int().min(1).default(120),
+  /** Minimum spacing between two sends from the same mailbox. */
+  SEND_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
+  SEND_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  /** Auto-pause a campaign when its hard-bounce or complaint rate crosses these, after a minimum sample. */
+  CAMPAIGN_MAX_HARD_BOUNCE_RATE: z.coerce.number().min(0).max(1).default(0.05),
+  CAMPAIGN_MAX_COMPLAINT_RATE: z.coerce.number().min(0).max(1).default(0.003),
+  CAMPAIGN_GUARD_MIN_SAMPLE: z.coerce.number().int().min(1).default(50),
+  /** Pause a mailbox after this many policy rejections (5.7.x) in a row. */
+  MAILBOX_PAUSE_AFTER_REJECTIONS: z.coerce.number().int().min(1).default(3),
+  BOUNCE_POLLING_ENABLED: z.string().default('false').transform((v) => v === 'true'),
+  BOUNCE_POLL_MINUTES: z.coerce.number().int().min(1).default(15),
   DNS_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(360),
 });
 
@@ -46,6 +64,9 @@ if (!parsed.success) {
   throw new Error('Invalid environment configuration');
 }
 const env = parsed.data;
+if (env.NODE_ENV === 'production' && !env.PUBLIC_BASE_URL.startsWith('https://')) {
+  throw new Error('PUBLIC_BASE_URL must use https in production (unsubscribe links)');
+}
 if (env.NODE_ENV === 'production' && env.SMTP_PROBE_ALLOW_INVALID_CERTS) {
   throw new Error('SMTP_PROBE_ALLOW_INVALID_CERTS must not be enabled in production');
 }

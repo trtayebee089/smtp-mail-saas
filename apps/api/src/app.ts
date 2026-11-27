@@ -9,10 +9,13 @@ import { ZodError } from 'zod';
 import { config } from './config.js';
 import { AppError, ProviderError } from './lib/errors.js';
 import { registerRoutes } from './routes/index.js';
+import { registerSendingRoutes } from './routes/sending.js';
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
     trustProxy: true,
+    // Unsubscribe tokens (/u/:token) are ~200 chars; the default 100-char param limit would return 414.
+    maxParamLength: 1024,
     bodyLimit: 6 * 1024 * 1024,
     logger: opts.logger === false ? false : {
       level: config.LOG_LEVEL,
@@ -50,7 +53,11 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     return reply.code(500).send({ error: 'internal_error', message: 'Internal server error' });
   });
 
+  // RFC 8058 one-click unsubscribe POSTs are form-encoded; keep the raw string (only /u/:token reads it).
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4096 }, (_req, body, done) => done(null, body));
+
   await registerRoutes(app);
+  await registerSendingRoutes(app);
 
   // Serve the built admin panel (apps/web/dist) in production.
   const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
@@ -59,7 +66,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
       if (/\/assets\//.test(file.replace(/\\/g, '/'))) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     } });
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/') || req.url.startsWith('/health')) return reply.code(404).send({ error: 'not_found', message: 'Route not found' });
+      if (req.url.startsWith('/api/') || req.url.startsWith('/health') || req.url.startsWith('/u/')) return reply.code(404).send({ error: 'not_found', message: 'Route not found' });
       reply.header('Cache-Control', 'no-cache');
       return reply.sendFile('index.html');
     });
