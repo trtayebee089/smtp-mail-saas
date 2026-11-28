@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device. The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-11-27 · branch `mvp1/milestone-1` · last commit M7 (`8e26ad7`)_
+_Last updated: 2026-11-28 · branch `mvp1/milestone-1` · last feature commit M7 (`8e26ad7`)_
 
 ---
 
@@ -124,6 +124,13 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-11-28: Dev environment restart, README endpoints
+- After the machine restart, Docker Desktop was stopped and the API, panel and worker were down. The worker's "exit code 4" was that shutdown, not a crash.
+- Brought everything back up and confirmed: `/health/ready` reports the database and Redis OK, the panel answers on :5180, and the worker started with no pending migrations.
+- The README API table now lists the M7 endpoints (DNS overview and auto-link, connection routes, Domain Connect, record manager, tool push, tool CSV layouts).
+- **Still open:** everything in section 6 (blocked on real access).
+- **On a fresh start:** run Docker Desktop first, then `docker compose -p mailinfra up -d`.
 
 ### 2026-11-27: Handover file and GitHub
 - Added this `HandOver.md`.

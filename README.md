@@ -79,6 +79,12 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | GET | `/api/golive` | Go-live checklist for the pilot (live data; blocking / to improve / done) |
 | GET/POST | `/api/warmup`, `/api/warmup/start`, `/api/warmup/stop` | Health-gated daily-limit ramp for new mailboxes |
 | POST | `/api/mailboxes/import` with `dryRun: true` | Credentials CSV preview: column mapping and per-row results, nothing saved |
+| GET | `/api/dns/overview` · POST `/api/dns/auto-link` | DNS host per domain (from nameservers); link domains to the API account holding their zone (read-only) |
+| GET | `/api/domains/:id/dns/connect?refresh=true` | Connection routes for a domain: API, Domain Connect, copy-paste records |
+| POST | `/api/domains/:id/dns/domain-connect` · `/api/domain-connect/complete` | Signed Domain Connect link; return verified against public DNS |
+| GET/POST/PUT/DELETE | `/api/domains/:id/dns/records[/:recordId]` | Live zone records (A, AAAA, CNAME, MX, TXT), guarded, logged, can be rolled back |
+| GET/POST | `/api/tool-accounts`, `/api/tool-push/preview`, `/api/tool-push`, `/api/tool-push/:id` | Send verified mailboxes to Instantly / Smartlead through their APIs (no passwords in files) |
+| GET | `/api/mailboxes/export/instantly.csv`, `/api/mailboxes/export/smartlead.csv` | The tools' CSV layouts with password columns left empty |
 
 Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md). Pilot readiness and deployment: [docs/M6_STATUS.md](docs/M6_STATUS.md). Automatic DNS connection (auto-detect, Domain Connect), DNS record management and Instantly/Smartlead export: [docs/M7_STATUS.md](docs/M7_STATUS.md) and [docs/DNS_CONNECT.md](docs/DNS_CONNECT.md).
 
