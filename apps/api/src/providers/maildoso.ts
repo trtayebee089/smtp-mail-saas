@@ -37,6 +37,8 @@ type MaildosoAccount = {
   smtp?: { smtp_host: string; port: number } | null;
   imap?: { imap_host: string; port: number } | null;
   provider?: string;
+  first_name?: string | null;
+  last_name?: string | null;
 };
 
 const ACTIVE = new Set(['active']);
@@ -49,6 +51,7 @@ export function mapMaildosoAccount(a: MaildosoAccount): RemoteMailbox {
   const out: RemoteMailbox = {
     externalId: String(a.id), email: a.email_account.toLowerCase(), state, rawStatus: a.status,
     username: a.email_account, domainExternalId: a.domain_id != null ? String(a.domain_id) : null,
+    firstName: a.first_name?.trim() || null, lastName: a.last_name?.trim() || null,
   };
   if (a.smtp?.smtp_host && a.smtp.port) {
     const sec = inferSecurityFromPort(a.smtp.port);

@@ -117,6 +117,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: var(--bad-soft); }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.ghost:hover { background: var(--surface-3); }
+button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+button.link:hover { color: var(--text); }
 .btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
 .btn svg { width: 15px; height: 15px; }
 .input, .select, .textarea {

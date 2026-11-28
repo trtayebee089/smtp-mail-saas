@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { gsap, usePresence } from './anim';
+import { gsap, reducedMotion, usePresence } from './anim';
 import { api, ApiError } from './api';
 
 // ---------------- Icons (inline, tree-shaken, no icon font) ----------------
@@ -256,6 +256,24 @@ export function ImportResults({ res }: { res: { summary: { total: number; create
             <tbody>{problems.slice(0, 200).map((p) => <tr key={p.row}><td>{p.row}</td><td className="mono">{p.value}</td><td><Pill value={p.result === 'invalid' ? 'failed' : 'warning'} label={p.result} /></td><td className="small">{p.message}</td></tr>)}</tbody></table>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Segmented control with a GSAP-animated indicator. */
+export function Seg({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ id: string; label: string; disabled?: boolean }> }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const ind = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const btn = ref.current?.querySelector<HTMLButtonElement>(`[data-id="${value}"]`);
+    if (!btn || !ind.current) return;
+    const to = { x: btn.offsetLeft, width: btn.offsetWidth };
+    if (reducedMotion()) gsap.set(ind.current, to); else gsap.to(ind.current, { ...to, duration: 0.35, ease: 'power3.out' });
+  }, [value]);
+  return (
+    <div className="seg" ref={ref} role="tablist">
+      <span className="seg-ind" ref={ind} />
+      {options.map((o) => <button key={o.id} data-id={o.id} role="tab" aria-selected={value === o.id} disabled={o.disabled} className={value === o.id ? 'on' : ''} onClick={() => onChange(o.id)}>{o.label}</button>)}
     </div>
   );
 }

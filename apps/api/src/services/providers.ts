@@ -156,56 +156,122 @@ export async function providerHealth(actor: Actor, id: string) {
   return res;
 }
 
+export type SyncOptions = { verify?: boolean; dryRun?: boolean; includeNotActive?: boolean };
+export type SyncMailboxRow = {
+  email: string; domain: string; remoteStatus: string | null; smtp: string | null; name: string | null;
+  action: 'create' | 'existing' | 'skip'; reason: string | null;
+};
+export type SyncDomainRow = { name: string; action: 'create' | 'existing' | 'skip'; remoteStatus: string | null; mailboxes: number; reason: string | null };
+
 /**
  * Read-only import of a provider's existing inventory (e.g. our 300 Maildoso mailboxes).
- * Creates nothing at the provider. New mailboxes land as `pending`; pass verify=true to queue verification.
+ * Creates nothing at the provider. `dryRun` returns the per-row plan and writes nothing.
+ * By default only mailboxes the provider reports as active are imported: setup-pending, failed, suspended or
+ * deletion-scheduled accounts are listed with the reason instead. New mailboxes land as `pending`; pass verify=true
+ * to queue SMTP verification. Existing mailboxes are never changed, except that empty first/last names are filled.
+ * Passwords are only ever written to the vault; they never appear in the plan, the response or the audit log.
  */
-export async function syncFromProvider(actor: Actor, id: string, opts: { verify?: boolean } = {}) {
+export async function syncFromProvider(actor: Actor, id: string, opts: SyncOptions = {}) {
   const p = await loadProvider(id, actor.orgId);
   const adapter = adapterFor(p);
   if (!adapter.capabilities.listMailboxes) throw new NotSupportedError(`${p.kind} providers have no remote inventory to sync`);
-  const [domains, mailboxes] = [await adapter.listDomains(), await adapter.listMailboxes()];
-  const counts = { domainsCreated: 0, domainsExisting: 0, mailboxesCreated: 0, mailboxesExisting: 0, mailboxesSkipped: 0 };
+  const [remoteDomains, remoteMailboxes] = [await adapter.listDomains(), await adapter.listMailboxes()];
+
+  const existingDomains = new Map((await q<{ id: string; name: string }>(`SELECT id, name FROM domains WHERE org_id=$1`, [actor.orgId])).map((d) => [d.name, d.id] as [string, string]));
+  const existingMb = new Map((await q<{ id: string; email: string; provider_id: string; provider_name: string; first_name: string | null; last_name: string | null }>(
+    `SELECT m.id, m.email, m.provider_id, pr.name AS provider_name, m.first_name, m.last_name
+       FROM mailboxes m JOIN providers pr ON pr.id = m.provider_id WHERE m.org_id=$1`,
+    [actor.orgId])).map((m) => [m.email, m] as const));
+
+  const rows: SyncMailboxRow[] = [];
+  const seen = new Set<string>();
+  for (const mb of remoteMailboxes) {
+    const email = mb.email.toLowerCase();
+    const domain = email.split('@')[1] ?? '';
+    const name = [mb.firstName, mb.lastName].filter(Boolean).join(' ') || null;
+    const row: SyncMailboxRow = { email, domain, remoteStatus: mb.rawStatus ?? null, smtp: mb.smtp ? `${mb.smtp.host}:${mb.smtp.port}` : null, name, action: 'create', reason: null };
+    const ex = existingMb.get(email);
+    if (seen.has(email)) { row.action = 'skip'; row.reason = 'Listed twice by the provider'; }
+    else if (!validateDomain(domain).ok) { row.action = 'skip'; row.reason = 'Invalid domain'; }
+    else if (ex) {
+      row.action = 'existing';
+      row.reason = ex.provider_id === p.id ? 'Already in the inventory; left unchanged' : `Already in the inventory under ${ex.provider_name}; left unchanged`;
+    }
+    else if (!opts.includeNotActive && mb.state !== 'active') { row.action = 'skip'; row.reason = `Not active at the provider (${mb.rawStatus ?? 'unknown'})`; }
+    else if (!mb.password) { row.action = 'skip'; row.reason = 'The provider returned no password'; }
+    else if (!mb.smtp) { row.action = 'skip'; row.reason = 'The provider returned no SMTP host'; }
+    seen.add(email);
+    rows.push(row);
+  }
+
+  const perDomain = new Map<string, number>();
+  for (const r of rows) if (r.action === 'create') perDomain.set(r.domain, (perDomain.get(r.domain) ?? 0) + 1);
+  const domainRows: SyncDomainRow[] = [];
+  const domainNames = new Set([...remoteDomains.map((d) => d.name), ...rows.filter((r) => r.action === 'create').map((r) => r.domain)]);
+  for (const raw of domainNames) {
+    const v = validateDomain(raw);
+    const remote = remoteDomains.find((d) => d.name === raw);
+    if (!v.ok) { domainRows.push({ name: raw, action: 'skip', remoteStatus: remote?.rawStatus ?? null, mailboxes: 0, reason: 'Invalid domain' }); continue; }
+    domainRows.push({ name: v.domain, action: existingDomains.has(v.domain) ? 'existing' : 'create', remoteStatus: remote?.rawStatus ?? null, mailboxes: perDomain.get(v.domain) ?? 0, reason: null });
+  }
+
+  const count = (list: { action: string }[], a: string) => list.filter((r) => r.action === a).length;
+  const summary = {
+    remoteDomains: remoteDomains.length, remoteMailboxes: remoteMailboxes.length,
+    domainsCreated: count(domainRows, 'create'), domainsExisting: count(domainRows, 'existing'),
+    mailboxesCreated: count(rows, 'create'), mailboxesExisting: count(rows, 'existing'), mailboxesSkipped: count(rows, 'skip'),
+    namesFilled: 0,
+  };
+  const order = { create: 0, skip: 1, existing: 2 } as const;
+  const sorted = () => [...rows].sort((a, b) => order[a.action] - order[b.action] || a.email.localeCompare(b.email)).slice(0, 5000);
+  if (opts.dryRun) return { dryRun: true as const, ...summary, mailboxes: sorted(), domains: domainRows, verifyBatch: null };
+
+  const byEmail = new Map(remoteMailboxes.map((m) => [m.email.toLowerCase(), m] as const));
   const created: string[] = [];
   await withTx(async (db) => {
-    const perDomain = new Map<string, number>();
-    for (const mb of mailboxes) { const d = mb.email.split('@')[1]; perDomain.set(d, (perDomain.get(d) ?? 0) + 1); }
-    const domainIds = new Map<string, string>();
-    for (const name of new Set([...domains.map((d) => d.name), ...perDomain.keys()])) {
-      const v = validateDomain(name);
-      if (!v.ok) continue;
-      const remote = domains.find((d) => d.name === v.domain);
-      const cap = Math.max(p.max_mailboxes_per_domain, remote?.accountsLimit ?? 0, perDomain.get(v.domain) ?? 0);
+    const domainIds = new Map(existingDomains);
+    for (const d of domainRows) {
+      if (d.action !== 'create') continue;
+      const remote = remoteDomains.find((r) => r.name === d.name);
+      const cap = Math.max(p.max_mailboxes_per_domain, remote?.accountsLimit ?? 0, d.mailboxes);
       const ins = await one(
         `INSERT INTO domains (org_id, name, provider_id, external_id, mailbox_capacity, notes) VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (org_id, name) DO NOTHING RETURNING id`,
-        [actor.orgId, v.domain, p.id, remote?.externalId ?? null, cap, remote ? `Synced from ${p.name}; remote status ${remote.rawStatus}` : `Synced from ${p.name}`], db);
-      if (ins) { counts.domainsCreated++; domainIds.set(v.domain, ins.id); }
-      else {
-        counts.domainsExisting++;
-        const ex = await one(`SELECT id FROM domains WHERE org_id=$1 AND name=$2`, [actor.orgId, v.domain], db);
-        domainIds.set(v.domain, ex!.id);
+        [actor.orgId, d.name, p.id, remote?.externalId ?? null, cap, remote ? `Synced from ${p.name}; remote status ${remote.rawStatus}` : `Synced from ${p.name}`], db);
+      if (ins) domainIds.set(d.name, ins.id);
+      else { // added concurrently since the plan was built
+        d.action = 'existing'; summary.domainsCreated--; summary.domainsExisting++;
+        domainIds.set(d.name, (await one(`SELECT id FROM domains WHERE org_id=$1 AND name=$2`, [actor.orgId, d.name], db))!.id);
       }
     }
-    for (const mb of mailboxes) {
-      const domainId = domainIds.get(mb.email.split('@')[1]);
-      if (!domainId || !mb.password || !mb.smtp) { counts.mailboxesSkipped++; continue; }
+    for (const r of rows) {
+      const mb = byEmail.get(r.email)!;
+      if (r.action === 'existing') {
+        const ex = existingMb.get(r.email);
+        if (ex && ex.provider_id === p.id && ((!ex.first_name && mb.firstName) || (!ex.last_name && mb.lastName))) {
+          await q(`UPDATE mailboxes SET first_name=COALESCE(first_name,$2), last_name=COALESCE(last_name,$3) WHERE id=$1`, [ex.id, mb.firstName ?? null, mb.lastName ?? null], db);
+          summary.namesFilled++;
+        }
+        continue;
+      }
+      if (r.action !== 'create') continue;
+      const domainId = domainIds.get(r.domain);
+      if (!domainId) { r.action = 'skip'; r.reason = 'Domain not imported'; summary.mailboxesCreated--; summary.mailboxesSkipped++; continue; }
       const ins = await one(
-        `INSERT INTO mailboxes (org_id, domain_id, provider_id, email, local_part, external_id, smtp_host, smtp_port, smtp_security, smtp_username,
+        `INSERT INTO mailboxes (org_id, domain_id, provider_id, email, local_part, external_id, first_name, last_name, smtp_host, smtp_port, smtp_security, smtp_username,
            imap_host, imap_port, daily_limit, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending') ON CONFLICT (org_id, email) DO NOTHING RETURNING id`,
-        [actor.orgId, domainId, p.id, mb.email, mb.email.split('@')[0], mb.externalId, mb.smtp.host, mb.smtp.port, mb.smtp.security,
-          mb.username ?? mb.email, mb.imap?.host ?? null, mb.imap?.port ?? null, p.default_daily_limit], db);
-      if (!ins) { counts.mailboxesExisting++; continue; }
-      const cred = await storeSecret(db, actor.orgId, 'smtp_password', mb.password);
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'pending') ON CONFLICT (org_id, email) DO NOTHING RETURNING id`,
+        [actor.orgId, domainId, p.id, r.email, r.email.split('@')[0], mb.externalId, mb.firstName ?? null, mb.lastName ?? null, mb.smtp!.host, mb.smtp!.port, mb.smtp!.security,
+          mb.username ?? r.email, mb.imap?.host ?? null, mb.imap?.port ?? null, p.default_daily_limit], db);
+      if (!ins) { r.action = 'existing'; r.reason = 'Added concurrently; left unchanged'; summary.mailboxesCreated--; summary.mailboxesExisting++; continue; }
+      const cred = await storeSecret(db, actor.orgId, 'smtp_password', mb.password!);
       await q(`UPDATE mailboxes SET credential_id=$2 WHERE id=$1`, [ins.id, cred], db);
-      counts.mailboxesCreated++;
       created.push(ins.id);
     }
-    await audit(actor, 'provider.sync', { type: 'provider', id }, { ...counts, remoteMailboxes: mailboxes.length, remoteDomains: domains.length }, db);
+    await audit(actor, 'provider.sync', { type: 'provider', id }, { ...summary, includeNotActive: !!opts.includeNotActive }, db);
   });
   const verify = opts.verify && created.length ? await requestVerifyBatch(actor, { mailboxIds: created, label: `Verify synced from ${p.name}` }) : null;
-  return { ...counts, verifyBatch: verify };
+  return { dryRun: false as const, ...summary, mailboxes: sorted(), domains: domainRows, verifyBatch: verify };
 }
 
 export async function deleteProvider(actor: Actor, id: string) {

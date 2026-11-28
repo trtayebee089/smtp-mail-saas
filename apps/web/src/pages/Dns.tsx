@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import { gsap, reducedMotion, usePageEnter, useRowsIn } from '../anim';
+import { usePageEnter, useRowsIn } from '../anim';
 import { can, useMe } from '../App';
 import { DkimKeys, DnsAutomation } from './domainDns';
-import { Drawer, Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, Skeleton, useAction, useQuery, useToast } from '../ui';
+import { Drawer, Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, Seg, Skeleton, useAction, useQuery, useToast } from '../ui';
 
 type Overview = Array<{
   id: string; name: string; dns_provider: string | null; dns_detected_kind: string | null; dns_detected_label: string | null; dns_detected_at: string | null;
@@ -124,22 +124,6 @@ function CopyBtn({ text }: { text: string }) {
   return <button className="btn sm ghost" title="Copy" onClick={(e) => { e.stopPropagation(); navigator.clipboard?.writeText(text).then(() => toast('ok', 'Copied')).catch(() => toast('bad', 'Copy failed')); }}>Copy</button>;
 }
 
-function Seg({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ id: string; label: string; disabled?: boolean }> }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const ind = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const btn = ref.current?.querySelector<HTMLButtonElement>(`[data-id="${value}"]`);
-    if (!btn || !ind.current) return;
-    const to = { x: btn.offsetLeft, width: btn.offsetWidth };
-    if (reducedMotion()) gsap.set(ind.current, to); else gsap.to(ind.current, { ...to, duration: 0.35, ease: 'power3.out' });
-  }, [value]);
-  return (
-    <div className="seg" ref={ref} role="tablist">
-      <span className="seg-ind" ref={ind} />
-      {options.map((o) => <button key={o.id} data-id={o.id} role="tab" aria-selected={value === o.id} disabled={o.disabled} className={value === o.id ? 'on' : ''} onClick={() => onChange(o.id)}>{o.label}</button>)}
-    </div>
-  );
-}
 
 function DnsDrawer({ domainId, onClose }: { domainId: string; onClose: () => void }) {
   const me = useMe();

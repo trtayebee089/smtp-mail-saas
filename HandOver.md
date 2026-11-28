@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device. The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-11-28 · branch `mvp1/milestone-1` · last feature commit M7 (`8e26ad7`)_
+_Last updated: 2026-11-28 · branch `mvp1/milestone-1` · last feature work: Maildoso import preview (see change log)_
 
 ---
 
@@ -26,7 +26,7 @@ MailInfra is an internal control panel for our own email infrastructure. It prov
 | M6 | Pilot readiness: go-live checklist, warm-up ramp, import preview, production deploy | ✅ done | `docs/M6_STATUS.md`, `docs/DEPLOY_PANEL.md` |
 | M7 | Automatic DNS connection, DNS record manager, Instantly/Smartlead export | ✅ done | `docs/M7_STATUS.md`, `docs/DNS_CONNECT.md` |
 
-**Tests:** `npm test` runs 118 tests, all passing at `8e26ad7`.
+**Tests:** `npm test` runs 121 tests, all passing. The 6 own-mail-server end-to-end tests run only while the `mta` compose profile is up; otherwise they are skipped.
 
 ## 3. Set up on a new device
 
@@ -101,7 +101,7 @@ docs/            plan, milestone status, deploy guides
 
 ## 6. Blocked on real access (not code)
 
-1. Maildoso: API credentials and base URL, which their OpenAPI spec doesn't give.
+1. Maildoso: the API token (PAT, from app.maildoso.com → Settings → API Keys). The base URL is not in their spec, but `https://api.maildoso.com` answers with Bearer auth (probed 2026-11-28). **Health check** with the real token confirms it.
 2. Seed inbox accounts for placement tests.
 3. Public DNS and HTTPS hostnames for the panel and the unsubscribe host, so Let's Encrypt can be verified for real.
 4. A mail host with port 25 open and control of reverse DNS (PTR).
@@ -114,7 +114,7 @@ docs/            plan, milestone status, deploy guides
 
 1. Deploy the panel (`docs/DEPLOY_PANEL.md`) and the mail server (`docs/mailserver/DEPLOY.md`).
 2. Work through **Go-live checklist** in the panel until it says *Ready*:
-   - import the Maildoso CSV, previewing first;
+   - import the Maildoso inventory: **Providers → Add provider → Maildoso API** (base URL `https://api.maildoso.com`, creation off), **Set secret** with the PAT, **Health check**, then **Import inventory…**, which previews before importing. The CSV import is the fallback;
    - provision our own cohort and start its warm-up;
    - add seed inboxes, the DQS key and the opt-out list.
 3. Run the pilot using the M3 run-book. Then decide Go or No-go, and only after a Go, scale and start the SaaS layer.
@@ -124,6 +124,16 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-11-28: Maildoso import preview
+- **Import inventory…** on a Maildoso provider now opens a preview: what will be imported, what is skipped and why, and what is already here. It replaces the one-click sync behind a bare confirm. The preview reads the provider and writes nothing.
+- **Only accounts that are `active` at Maildoso are imported by default.** The spec now has setup, failed, suspended and `deletion_scheduled` statuses; a checkbox includes them.
+- **First and last names are imported** (the Instantly/Smartlead push needs them). For mailboxes already in the inventory, only empty names are filled; nothing else changes.
+- **The base URL field suggests `https://api.maildoso.com`.** It answers `/v1/user/stats` with 401 and `www-authenticate: Bearer`. It isn't confirmed until a health check with the real token.
+- The API takes `POST /api/providers/:id/sync` with `{ dryRun, includeNotActive, verify }`.
+- **Tests:** 3 new, in `test/maildosoSync.test.ts`, against a fake built from the spec. They cover a preview that writes nothing, skip reasons, encrypted passwords, no password in the response or audit log, re-runs that change nothing, and that only GET requests reach Maildoso.
+- **Browser check:** 30 accounts from a local fake of the API previewed as 28 to import and 2 skipped, the import ran, and a second run found everything existing. The demo data was removed afterwards. `Seg` moved into `ui.tsx` so both pages share it.
+- **Still open:** the real Maildoso PAT. With it, the steps in section 7 import the 300 mailboxes.
 
 ### 2026-11-28: Dev environment restart, README endpoints
 - After the machine restart, Docker Desktop was stopped and the API, panel and worker were down. The worker's "exit code 4" was that shutdown, not a crash.

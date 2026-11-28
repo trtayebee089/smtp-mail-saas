@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { usePageEnter } from '../anim';
 import { can, useMe } from '../App';
-import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
+import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, Seg, useAction, useQuery } from '../ui';
 
 const blank = {
   name: '', kind: 'manual', baseUrl: '', allowCreate: false, usersTable: '', domainsTable: '', mailHostname: '', mxPort: '',
@@ -19,6 +19,7 @@ export default function Providers() {
   const [form, setForm] = useState<any>(null);
   const [secretFor, setSecretFor] = useState<any>(null);
   const [secret, setSecret] = useState('');
+  const [syncFor, setSyncFor] = useState<any>(null);
   const { run, busy } = useAction();
   usePageEnter(ref, [!!list.data]);
 
@@ -79,7 +80,7 @@ export default function Providers() {
                   {can(me, 'operator') && <button className="btn sm" disabled={busy} onClick={() => run(() => api(`/api/providers/${p.id}/health`, { method: 'POST' }), (r: any) => `${r.ok ? 'Healthy' : 'Unhealthy'}: ${r.message}`).then(list.reload)}><Icon.zap />Health check</button>}
                   {can(me, 'admin') && <button className="btn sm" onClick={() => setForm(toForm(p))}>Edit</button>}
                   {can(me, 'admin') && p.kind !== 'manual' && <button className="btn sm" onClick={() => { setSecret(''); setSecretFor(p); }}><Icon.key />{p.has_secret ? 'Rotate secret' : 'Set secret'}</button>}
-                  {can(me, 'admin') && p.capabilities.listMailboxes && <button className="btn sm" disabled={busy || !p.has_secret} onClick={() => confirm(`Import ${p.name}'s existing domains and mailboxes into the inventory? This is read-only at the provider.`) && run(() => api(`/api/providers/${p.id}/sync`, { method: 'POST', body: { verify: true } }), (r: any) => `Synced: ${r.domainsCreated} domains, ${r.mailboxesCreated} mailboxes added (${r.mailboxesExisting} existing, ${r.mailboxesSkipped} skipped)`).then(list.reload)}><Icon.download />Sync inventory</button>}
+                  {can(me, 'admin') && p.capabilities.listMailboxes && <button className="btn sm" disabled={busy || !p.has_secret} title={p.has_secret ? undefined : 'Set the API token first'} onClick={() => setSyncFor(p)}><Icon.download />Import inventory…</button>}
                 </div>
               </div>
             </div>
@@ -95,7 +96,7 @@ export default function Providers() {
           </div>
           <Notice tone="plain">{kinds.data?.find((k) => k.kind === form.kind)?.description}</Notice>
           {form.kind === 'maildoso' && <div className="grid g-2">
-            <Field label="API base URL" hint="Not stated in Maildoso's OpenAPI spec. Confirm it with Maildoso before use."><input className="input" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://…" /></Field>
+            <Field label="API base URL" hint={<>Maildoso's OpenAPI spec doesn't state it. <code>{MAILDOSO_API}</code> answers with Bearer auth. <b>Health check</b> confirms it once the token is set.{form.baseUrl !== MAILDOSO_API && <> <button type="button" className="link" onClick={() => setForm({ ...form, baseUrl: MAILDOSO_API })}>Use it</button></>}</>}><input className="input" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder={MAILDOSO_API} /></Field>
             <Field label="Mailbox creation" hint="Uses paid Maildoso plan quota. Off = lookup and sync only."><label className="check" style={{ height: 34 }}><input type="checkbox" checked={form.allowCreate} onChange={(e) => setForm({ ...form, allowCreate: e.target.checked })} />Allow creating mailboxes via API</label></Field>
           </div>}
           {form.kind === 'dovecot_sql' && <div className="grid g-2">
@@ -137,7 +138,73 @@ export default function Providers() {
           <input className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={secretFor?.kind === 'dovecot_sql' ? 'postgres://provisioner:…@mail-db:5432/mailserver' : 'pat_…'} />
         </Field>
       </Modal>
+      {syncFor && <SyncModal p={syncFor} onClose={() => setSyncFor(null)} onDone={() => { setSyncFor(null); list.reload(); cap.reload(); }} />}
     </div>
+  );
+}
+
+/** Probed 2026-11-28: answers /v1/user/stats with 401 + `www-authenticate: Bearer`. Still confirmed only by a health check with a real token. */
+const MAILDOSO_API = 'https://api.maildoso.com';
+
+type SyncResult = {
+  dryRun: boolean; remoteDomains: number; remoteMailboxes: number; domainsCreated: number; domainsExisting: number;
+  mailboxesCreated: number; mailboxesExisting: number; mailboxesSkipped: number; namesFilled: number;
+  mailboxes: Array<{ email: string; domain: string; remoteStatus: string | null; smtp: string | null; name: string | null; action: 'create' | 'existing' | 'skip'; reason: string | null }>;
+  domains: Array<{ name: string; action: string; remoteStatus: string | null; mailboxes: number }>;
+  verifyBatch: { id: string } | null;
+};
+const ACTION_PILL: Record<string, [string, string]> = { create: ['ok', 'import'], skip: ['warn', 'skip'], existing: ['unknown', 'existing'] };
+
+/**
+ * Preview → confirm import of a provider's existing inventory. The preview reads the provider and writes nothing;
+ * the import is read-only at the provider and stores passwords encrypted. Passwords never reach the browser.
+ */
+function SyncModal({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: () => void }) {
+  const { run, busy } = useAction();
+  const [includeNotActive, setIncludeNotActive] = useState(false);
+  const [verify, setVerify] = useState(true);
+  const [res, setRes] = useState<SyncResult | null>(null);
+  const [tab, setTab] = useState('create');
+  const preview = (inc = includeNotActive) => run(() => api<SyncResult>(`/api/providers/${p.id}/sync`, { method: 'POST', body: { dryRun: true, includeNotActive: inc } }))
+    .then((r) => { if (r) { setRes(r); setTab(r.mailboxesCreated ? 'create' : r.mailboxesSkipped ? 'skip' : 'existing'); } });
+  useEffect(() => { preview(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const apply = () => run(() => api<SyncResult>(`/api/providers/${p.id}/sync`, { method: 'POST', body: { dryRun: false, includeNotActive, verify } }),
+    (r) => `Imported ${r.mailboxesCreated} mailboxes and ${r.domainsCreated} domains${r.verifyBatch ? '; verification queued' : ''}`)
+    .then((r) => { if (r) onDone(); });
+  const rows = res?.mailboxes.filter((m) => m.action === tab) ?? [];
+  const reasons = res ? Object.entries(res.mailboxes.filter((m) => m.action === 'skip').reduce<Record<string, number>>((acc, m) => { acc[m.reason ?? ''] = (acc[m.reason ?? ''] ?? 0) + 1; return acc; }, {})) : [];
+  return (
+    <Modal open onClose={onClose} wide title={`Import inventory · ${p.name}`}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy || !res || res.mailboxesCreated + res.domainsCreated + (res.namesFilled ?? 0) === 0} onClick={apply}>
+          <Icon.download />{res ? `Import ${res.mailboxesCreated} mailbox${res.mailboxesCreated === 1 ? '' : 'es'}` : 'Import'}</button></>}>
+      <Notice tone="plain">Reads {p.name}'s domains and mailboxes. <b>Nothing is created or changed at the provider.</b> New mailboxes land as <i>pending</i> with their passwords encrypted in the vault, and become <i>active</i> only after the SMTP login test passes. Mailboxes already in the inventory are left as they are; only missing first and last names are filled in.</Notice>
+      <div className="row wrap" style={{ gap: 18 }}>
+        <label className="check"><input type="checkbox" checked={includeNotActive} disabled={busy} onChange={(e) => { setIncludeNotActive(e.target.checked); preview(e.target.checked); }} />Also import accounts that aren't active at the provider (setting up, failed, suspended)</label>
+        <label className="check"><input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />Test SMTP login after import</label>
+      </div>
+      {!res && <div className="muted small">{busy ? `Reading ${p.name}…` : 'Preview failed. Check the provider\'s health and try again.'}{!busy && <> <button className="link" onClick={() => preview()}>Retry</button></>}</div>}
+      {res && <>
+        <dl className="kv">
+          <dt>At the provider</dt><dd>{res.remoteMailboxes} mailboxes on {res.remoteDomains} domains</dd>
+          <dt>Will import</dt><dd><b>{res.mailboxesCreated}</b> mailboxes · <b>{res.domainsCreated}</b> new domains ({res.domainsExisting} already known)</dd>
+          <dt>Skipped</dt><dd>{res.mailboxesSkipped ? reasons.map(([r, n]) => `${n} × ${r}`).join(' · ') : 'none'}</dd>
+          <dt>Already here</dt><dd>{res.mailboxesExisting} mailboxes, left unchanged</dd>
+        </dl>
+        <Seg value={tab} onChange={setTab} options={[
+          { id: 'create', label: `Import (${res.mailboxesCreated})` },
+          { id: 'skip', label: `Skipped (${res.mailboxesSkipped})` },
+          { id: 'existing', label: `Existing (${res.mailboxesExisting})` },
+        ]} />
+        {rows.length === 0 ? <div className="muted small">Nothing in this group.</div> : <div className="table-wrap" style={{ maxHeight: 320, overflow: 'auto' }}><table className="t"><thead><tr><th>Mailbox</th><th>Name</th><th>Provider status</th><th>SMTP</th><th>Result</th></tr></thead><tbody>
+          {rows.slice(0, 500).map((m) => (
+            <tr key={m.email}><td className="mono">{m.email}</td><td>{m.name ?? <span className="muted">—</span>}</td><td>{m.remoteStatus ?? '—'}</td><td className="mono small">{m.smtp ?? '—'}</td>
+              <td><Pill value={ACTION_PILL[m.action][0]} label={ACTION_PILL[m.action][1]} />{m.reason && <div className="muted small">{m.reason}</div>}</td></tr>
+          ))}
+        </tbody></table>{rows.length > 500 && <div className="muted small" style={{ padding: 8 }}>Showing the first 500 of {rows.length}.</div>}</div>}
+        {tab === 'create' && rows.some((m) => !m.name) && <Notice tone="warn">{rows.filter((m) => !m.name).length} mailbox(es) have no name at the provider. Add names before sending them to Instantly or Smartlead.</Notice>}
+      </>}
+    </Modal>
   );
 }
 

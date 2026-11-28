@@ -86,7 +86,7 @@ export async function registerRoutes(app: FastifyInstance) {
     providers.setProviderSecret(actor(req), idParam.parse(req.params).id, z.object({ secret: z.string().min(1).max(4000) }).parse(req.body).secret));
   app.post('/api/providers/:id/health', operator, async (req) => providers.providerHealth(actor(req), idParam.parse(req.params).id));
   app.post('/api/providers/:id/sync', admin, async (req) =>
-    providers.syncFromProvider(actor(req), idParam.parse(req.params).id, z.object({ verify: z.boolean().default(false) }).parse(req.body ?? {})));
+    providers.syncFromProvider(actor(req), idParam.parse(req.params).id, z.object({ verify: z.boolean().default(false), dryRun: z.boolean().default(false), includeNotActive: z.boolean().default(false) }).parse(req.body ?? {})));
 
   // ---------- Domains ----------
   const domainBody = z.object({

@@ -78,6 +78,7 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | POST | `/api/providers/:id/server-check` | Deployment check of our own mail server: open relay, TLS, AUTH, PTR (never sends) |
 | GET | `/api/golive` | Go-live checklist for the pilot (live data; blocking / to improve / done) |
 | GET/POST | `/api/warmup`, `/api/warmup/start`, `/api/warmup/stop` | Health-gated daily-limit ramp for new mailboxes |
+| POST | `/api/providers/:id/sync` `{ dryRun, includeNotActive, verify }` | Import a provider's existing inventory (Maildoso); preview first, read-only at the provider |
 | POST | `/api/mailboxes/import` with `dryRun: true` | Credentials CSV preview: column mapping and per-row results, nothing saved |
 | GET | `/api/dns/overview` · POST `/api/dns/auto-link` | DNS host per domain (from nameservers); link domains to the API account holding their zone (read-only) |
 | GET | `/api/domains/:id/dns/connect?refresh=true` | Connection routes for a domain: API, Domain Connect, copy-paste records |

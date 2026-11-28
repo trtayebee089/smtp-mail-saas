@@ -37,6 +37,8 @@ export type RemoteMailbox = {
   /** Only populated by providers that return the password (e.g. Maildoso lookup). Never logged or returned by the API. */
   password?: string;
   domainExternalId?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
 };
 
 export type RemoteDomain = { externalId: string; name: string; rawStatus: string; accountsLimit?: number | null; linkedAccounts?: number | null };
