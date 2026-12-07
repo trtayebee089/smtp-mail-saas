@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device. The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-11-28 · branch `mvp1/milestone-1` · last feature work: Maildoso import preview (see change log)_
+_Last updated: 2026-12-07 · branch `mvp1/milestone-1` · last feature work: one-command install and backups (see change log)_
 
 ---
 
@@ -84,7 +84,7 @@ apps/api/src
 apps/api/test    vitest suites (unit, API, sending, pilot, scale, golive, connect, mta, adapters)
 apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css)
 infra/mailserver Postfix/Dovecot/OpenDKIM container
-deploy/          production compose, Caddyfile, .env.production.example
+deploy/          production compose, Caddyfile, .env.production.example, install.sh, backup.sh
 docs/            plan, milestone status, deploy guides
 ```
 
@@ -112,7 +112,7 @@ docs/            plan, milestone status, deploy guides
 
 ## 7. Next steps
 
-1. Deploy the panel (`docs/DEPLOY_PANEL.md`) and the mail server (`docs/mailserver/DEPLOY.md`).
+1. Deploy the panel: point two A records at a Linux server, then run `sudo deploy/install.sh …` (`docs/DEPLOY_PANEL.md`, *Quick install*). Back up `CREDENTIAL_KEYS` off the server and add `deploy/backup.sh` to cron. The mail server is deployed separately (`docs/mailserver/DEPLOY.md`).
 2. Work through **Go-live checklist** in the panel until it says *Ready*:
    - import the Maildoso inventory: **Providers → Add provider → Maildoso API** (base URL `https://api.maildoso.com`, creation off), **Set secret** with the PAT, **Health check**, then **Import inventory…**, which previews before importing. The CSV import is the fallback;
    - provision our own cohort and start its warm-up;
@@ -124,6 +124,21 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-07: One-command install and backups
+- **`deploy/install.sh`:** a server install in one command.
+  - **Preflight first:** Docker and Compose, ports 80 and 443 free, and both hostnames resolving to this server. It refuses an allow-list of `0.0.0.0/0`, identical hostnames and bad hostnames.
+  - **Secrets:** writes `deploy/.env.production` (mode 600) only if it doesn't exist; a new `CREDENTIAL_KEYS` would lock every stored password. A re-run (the upgrade path) refuses changed hostnames.
+  - **Start and first admin:** starts the stack, waits for HTTPS, checks the admin API is hidden on the public host, and creates the first admin from a hidden prompt.
+- **`deploy/backup.sh`:** gzipped `pg_dump` with a completeness check and retention. `--restore` requires typing `RESTORE`, takes a safety backup first, and restarts only the app services that were running. `deploy/backups/` is gitignored.
+- **Checks:**
+  - shellcheck is clean;
+  - 24 dry-run checks pass in a plain Debian container: bad input, DNS mismatch and missing records against real DNS, secret formats, mode 600, and a re-run that keeps the secrets;
+  - the generated key round-trips through the real vault;
+  - 9 backup and restore checks pass against the production Postgres image.
+- **Not verified:** the full install on a real server (it needs public DNS for Let's Encrypt).
+- After another machine restart, Docker, the API, the panel and the worker were brought back up.
+- **Still open:** a server and two hostnames for the panel; the Maildoso PAT; everything in section 6.
 
 ### 2026-11-28: Maildoso import preview
 - **Import inventory…** on a Maildoso provider now opens a preview: what will be imported, what is skipped and why, and what is already here. It replaces the one-click sync behind a bare confirm. The preview reads the provider and writes nothing.

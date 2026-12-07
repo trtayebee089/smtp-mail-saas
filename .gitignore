@@ -11,3 +11,4 @@ coverage/
 
 # Domain Connect signing key (npm run domainconnect:setup)
 .domainconnect/
+deploy/backups/

@@ -11,6 +11,30 @@ The panel (API, worker, Postgres, Redis) runs on one host behind Caddy, which ge
 
 These rules are in [deploy/Caddyfile](../deploy/Caddyfile) and were verified locally (see [M6_STATUS.md](M6_STATUS.md)).
 
+## Quick install (recommended)
+
+On a fresh Linux server with Docker Engine and the Compose plugin, after pointing both A records at it:
+
+```bash
+git clone https://github.com/trtayebee089/smtp-mail-saas.git /opt/mailinfra && cd /opt/mailinfra
+git checkout mvp1/milestone-1
+sudo deploy/install.sh --panel-host panel.example.com --public-host u.example.com      --allow "203.0.113.0/24 198.51.100.7/32" --admin-email you@company.com
+```
+
+`install.sh` does the following, and changes nothing until every preflight check passes:
+- **Preflight:** checks that Docker and Compose are reachable, that ports 80 and 443 are free, and that both hostnames resolve to this server.
+- **Secrets:** writes `deploy/.env.production` (mode 600) with generated secrets: the Postgres password, the credential key and the unsubscribe secret. **An existing file is never overwritten.** A new `CREDENTIAL_KEYS` would make every stored mailbox password unreadable.
+- **Start:** builds and starts the stack, then waits until Caddy serves HTTPS. It also checks that the admin API is hidden on the public host.
+- **First admin:** creates it with the password typed at a hidden prompt.
+
+Options:
+- `--dry-run` runs the preflight and writes the env file only.
+- `--skip-dns-check` skips the DNS part of the preflight.
+
+Re-running it is safe and is also how you upgrade: `git pull`, then `sudo deploy/install.sh`. **Back up `CREDENTIAL_KEYS` off the server straight after the first run.**
+
+The manual steps below do the same thing by hand.
+
 ## Steps
 
 1. **DNS:** point A records for both hostnames at the server, and open ports 80 and 443.
@@ -39,9 +63,10 @@ These rules are in [deploy/Caddyfile](../deploy/Caddyfile) and were verified loc
 
 ## Operations
 
-- **Backups:**
-  - the `pgdata` volume, for example with `pg_dump` from the `postgres` service;
-  - `CREDENTIAL_KEYS`, kept apart from the database backups.
+- **Backups:** `deploy/backup.sh`. It writes a compressed `pg_dump` to `deploy/backups/` (gitignored), refuses an incomplete dump, and keeps the newest 14 (set with `KEEP=`; `BACKUP_DIR=` changes the folder). To run it daily, add it to cron:
+  `15 3 * * * /opt/mailinfra/deploy/backup.sh >> /var/log/mailinfra-backup.log 2>&1`
+  Copy the backups off the server. Keep `CREDENTIAL_KEYS` apart from them: a dump is useless without it, and it shouldn't sit next to one.
+- **Restore:** `deploy/backup.sh --restore deploy/backups/<file>.sql.gz`. You type `RESTORE` to confirm. It takes a safety backup first, stops the app while it replaces the database, then starts it again.
 - **Upgrades:** `git pull`, then the same `up -d --build`. Migrations run automatically and are transactional.
 - **Scaling the worker:** `docker compose … up -d --scale worker=3`. Jobs are idempotent and claimed atomically.
 - **Other CLIs inside the image:**
