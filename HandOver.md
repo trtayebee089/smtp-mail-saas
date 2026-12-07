@@ -129,6 +129,13 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-07: Walkthrough recording
+- Recorded a 1:53 walkthrough of every page in the local panel: `recordings/mailinfra-walkthrough-2026-12-07.mp4` (and a `.gif`).
+  - **Not in git**, because of the binary size; share the file directly.
+  - It uses labelled demo data: 3 mailboxes verified for real against the local SMTP sandbox, discord.com added through the automatic setup, and 2 suppressions. All of it was removed afterwards and the temporary user disabled.
+- **How it was made:** frames from the built-in browser, captioned and cross-faded with Pillow and ffmpeg. The script is not in the repo; ask Claude to regenerate it.
+- **Tip:** the built-in browser pane must be visible for GSAP entrance animations to run. While it's hidden, scroll the page once before capturing.
+
 ### 2026-12-07: Automatic domain setup; Maildoso-format Instantly/Smartlead files
 - **Add domain asks only for the name.** On submit the server detects:
   - the **DNS host** from the nameservers, and links the API account holding the zone if there is one (read-only);
