@@ -129,6 +129,14 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-07: Narrated walkthrough
+- **The walkthrough video now has a voiceover** that explains, page by page, what each page is for and how it works.
+  - Each scene stays on screen for as long as its narration.
+  - It runs 6:51 at 1920×1200, 28 MB, with a normalised audio level.
+  - It's still local only, in `recordings/`.
+- **The voice** is "Microsoft Mark", a Windows voice generated offline; no text was sent to any service.
+- **To change the wording or rebuild the video,** edit `docs/walkthrough/narration.json` and follow `docs/walkthrough/README.md`. The capture, voice and build scripts are in that folder.
+
 ### 2026-12-07: Sharp walkthrough video; 1,000-mailbox import test
 - **The walkthrough video was blurry**, because the built-in browser returns roughly 800 px screenshots, which were stretched to 1280×800.
   - **Fix:** the 26 scenes were recaptured in headless Chrome over CDP at 2× pixel density (2560×1472 each), and the video rebuilt at **1920×1200** (`recordings/…mp4`, 15.9 MB, 1:53; still local only).

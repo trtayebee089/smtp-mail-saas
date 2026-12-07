@@ -19,3 +19,9 @@ deploy/backups/
 
 # Local walkthrough recordings (kept out of git)
 recordings/
+
+# Walkthrough build intermediates
+docs/walkthrough/shots/
+docs/walkthrough/voice/
+docs/walkthrough/frames/
+docs/walkthrough/chrome-profile/
