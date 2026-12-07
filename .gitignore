@@ -16,3 +16,6 @@ deploy/backups/
 # Credential exports (mailbox passwords): never commit
 *.csv
 !apps/**/test/**/*.csv
+
+# Local walkthrough recordings (kept out of git)
+recordings/
