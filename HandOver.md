@@ -136,6 +136,10 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
   - It's still local only, in `recordings/`.
 - **The voice** is "Microsoft Mark", a Windows voice generated offline; no text was sent to any service.
 - **Simplified the same day** at the user's request: plain everyday words, short sentences, no jargon, and the voice slowed to 0.9. The video is now 6:11.
+- **Human-like voice, also the same day:** the Windows voice was too robotic, so the user chose **Kokoro**, an open-source neural voice that runs offline.
+  - Script: `docs/walkthrough/kokoro_tts.py`, voice `af_heart`, speed 0.95. The video is now 5:27.
+  - It needs `pip install kokoro-onnx==0.4.7 soundfile` (use a venv) and two model files, `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 350 MB), from the kokoro-onnx GitHub release `model-files-v1.0`. They are not in git.
+  - `recordings/voice-samples.m4a` compares six voices, so the voice can be switched with `--voice`.
 - **To change the wording or rebuild the video,** edit `docs/walkthrough/narration.json` and follow `docs/walkthrough/README.md`. The capture, voice and build scripts are in that folder.
 
 ### 2026-12-07: Sharp walkthrough video; 1,000-mailbox import test

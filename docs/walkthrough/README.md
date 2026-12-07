@@ -8,7 +8,8 @@ The video is **not in git** (`recordings/` is ignored). These files rebuild it, 
 |---|---|
 | `narration.json` | The voiceover text, one entry per scene, plus intro and outro. Edit this to change what is said. |
 | `capture.mjs` | Drives headless Chrome over CDP and captures each scene at 2× pixel density into `shots/`. It needs Node 20+ and Chrome. |
-| `tts.ps1` | Speaks `narration.json` with a Windows voice ("Microsoft Mark", OneCore) into `voice/`. It runs offline. |
+| `kokoro_tts.py` | Speaks `narration.json` with **Kokoro**, an open-source neural voice, into `voice/`. It runs offline and sounds human-like. The default voice is `af_heart`; see the setup lines at the top of the script. `--sample` writes a comparison of several voices. |
+| `tts.ps1` | Fallback: a built-in Windows voice ("Microsoft Mark"). It's robotic, so use it only if Kokoro isn't available. |
 | `make_video.py` | Captions the scenes and holds each one for as long as its narration. It then cross-fades between scenes and muxes the voice track with ffmpeg. It needs Python with Pillow, and ffmpeg. |
 
 ## Steps
@@ -17,7 +18,7 @@ The video is **not in git** (`recordings/` is ignored). These files rebuild it, 
 2. Seed labelled demo data with a temporary owner user. Put that user's password in a local file outside the repo.
 3. Run the three scripts, with `<dir>` set to this folder (the generated folders are git-ignored):
    1. `node capture.mjs <dir>/shots <password-file>`
-   2. `powershell -File tts.ps1 -Dir <dir>`
+   2. `python kokoro_tts.py --dir <dir> --model-dir <kokoro model folder>`
    3. `python make_video.py`
 4. Remove the demo data and disable the temporary user.
 
