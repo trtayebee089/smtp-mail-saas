@@ -135,6 +135,7 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
   - It runs 6:51 at 1920×1200, 28 MB, with a normalised audio level.
   - It's still local only, in `recordings/`.
 - **The voice** is "Microsoft Mark", a Windows voice generated offline; no text was sent to any service.
+- **Simplified the same day** at the user's request: plain everyday words, short sentences, no jargon, and the voice slowed to 0.9. The video is now 6:11.
 - **To change the wording or rebuild the video,** edit `docs/walkthrough/narration.json` and follow `docs/walkthrough/README.md`. The capture, voice and build scripts are in that folder.
 
 ### 2026-12-07: Sharp walkthrough video; 1,000-mailbox import test

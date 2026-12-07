@@ -15,7 +15,7 @@ $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
 $voice = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.DisplayName -like '*Aria*' -or $_.DisplayName -like '*Mark*' } | Select-Object -First 1
 if ($voice) { $synth.Voice = $voice }
 Write-Output ("voice: " + $synth.Voice.DisplayName)
-$synth.Options.SpeakingRate = 1.0
+$synth.Options.SpeakingRate = 0.9  # a little slower, easier to follow
 
 foreach ($p in $json.PSObject.Properties) {
   $stream = Await ($synth.SynthesizeTextToStreamAsync($p.Value)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
