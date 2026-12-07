@@ -26,6 +26,8 @@ let deps: Deps = { fetch: (...a) => fetch(...a), lookups: () => systemLookups(co
 export function _setDomainConnectDeps(d: Partial<Deps> | null) {
   deps = d ? { ...deps, ...d } : { fetch: (...a) => fetch(...a), lookups: () => systemLookups(config.dnsResolvers) };
 }
+/** The resolvers and fetch used here (test hooks swap them); shared with automatic domain setup. */
+export const connectDeps = () => deps;
 let cfgOverride: DcConfig | null | undefined;
 export function _setDomainConnectConfig(c: DcConfig | null | undefined) { cfgOverride = c; }
 
@@ -121,7 +123,12 @@ async function discoverFor(d: any, refresh: boolean): Promise<{ status: string; 
 
 export async function connectOverview(orgId: string, domainId: string, opts: { refresh?: boolean } = {}) {
   let d = await loadDomain(orgId, domainId);
-  if (opts.refresh || !d.dns_detected_at) { await detectDomainProvider(orgId, domainId); d = await loadDomain(orgId, domainId); }
+  let detectError: string | null = null;
+  if (opts.refresh || !d.dns_detected_at) {
+    // A failed NS lookup leaves the host unknown; the records to add are still worked out.
+    try { await detectDomainProvider(orgId, domainId); } catch (e) { detectError = `Nameserver lookup failed: ${(e as Error).message}`; }
+    d = await loadDomain(orgId, domainId);
+  }
   const accounts = d.dns_detected_kind ? await q(`SELECT id, name, kind, allow_writes FROM dns_accounts WHERE org_id=$1 AND kind=$2 ORDER BY created_at`, [orgId, d.dns_detected_kind]) : [];
   const linked = d.dns_account_id ? await one(`SELECT id, name, kind, allow_writes FROM dns_accounts WHERE id=$1`, [d.dns_account_id]) : null;
   const req = await requiredRecords(d);
@@ -145,7 +152,7 @@ export async function connectOverview(orgId: string, domainId: string, opts: { r
   const recommended = linked ? 'api' : dcState.status === 'available' ? 'domain_connect' : apiSupported && accounts.length ? 'api' : 'manual';
   return {
     domain: { id: d.id, name: d.name, provider: d.provider_name },
-    detected: { kind: d.dns_detected_kind, label: d.dns_detected_label, nameservers: d.nameservers ?? [], checkedAt: d.dns_detected_at, apiSupported },
+    detected: { kind: d.dns_detected_kind, label: d.dns_detected_label, nameservers: d.nameservers ?? [], checkedAt: d.dns_detected_at, apiSupported, error: detectError },
     api: { linked, candidates: accounts, zoneId: d.dns_zone_id },
     domainConnect: dcState,
     manual: { records: req.records, missing: missingCount },

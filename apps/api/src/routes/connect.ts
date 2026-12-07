@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireRole } from '../auth/auth.js';
+import { badRequest } from '../lib/errors.js';
 import { queue, QUEUE_NAMES } from '../queue/queues.js';
 import { audit } from '../services/audit.js';
 import * as dns from '../services/dnsAutomation.js';
@@ -80,5 +81,19 @@ export async function registerConnectRoutes(app: FastifyInstance) {
     await audit(actor(req), 'mailbox.export', { type: 'mailbox' }, { format: kind, rows: out.count, passwords: 'not included' });
     return reply.header('Content-Type', 'text/csv; charset=utf-8')
       .header('Content-Disposition', `attachment; filename="mailboxes-${kind}-${new Date().toISOString().slice(0, 10)}.csv"`).send(out.csv);
+  });
+
+  // Ready-to-import file WITH passwords (like Maildoso's). Owner only, typed confirmation, rate-limited, never cached.
+  app.post('/api/mailboxes/export/:format', { preHandler: requireRole('owner'), config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const { format } = z.object({ format: z.enum(['instantly.csv', 'smartlead.csv']) }).parse(req.params);
+    const b = z.object({
+      confirm: z.string().max(100), providerId: uuid.optional(), status: z.string().max(20).optional(), ids: z.array(uuid).max(20000).optional(),
+    }).parse(req.body ?? {});
+    if (b.confirm !== tools.PASSWORD_EXPORT_CONFIRMATION) throw badRequest(`Type "${tools.PASSWORD_EXPORT_CONFIRMATION}" to include passwords`);
+    const kind = format.replace('.csv', '') as 'instantly' | 'smartlead';
+    const out = await tools.exportToolCsv(actor(req).orgId, kind, { providerId: b.providerId, status: b.status, mailboxIds: b.ids }, { includePasswords: true });
+    await audit(actor(req), 'mailbox.export_with_passwords', { type: 'mailbox' }, { format: kind, rows: out.count, withPassword: out.withPassword, filter: { providerId: b.providerId ?? null, status: b.status ?? null, ids: b.ids?.length ?? 0 } });
+    return reply.header('Content-Type', 'text/csv; charset=utf-8').header('Cache-Control', 'no-store')
+      .header('Content-Disposition', `attachment; filename="mailboxes-${kind}-with-passwords-${new Date().toISOString().slice(0, 10)}.csv"`).send(out.csv);
   });
 }

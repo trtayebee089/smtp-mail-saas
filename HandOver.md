@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device. The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-12-07 · branch `mvp1/milestone-1` · last feature work: one-command install and backups (see change log)_
+_Last updated: 2026-12-07 · branch `mvp1/milestone-1` · last feature work: automatic domain setup, Maildoso-format tool files (see change log)_
 
 ---
 
@@ -26,7 +26,7 @@ MailInfra is an internal control panel for our own email infrastructure. It prov
 | M6 | Pilot readiness: go-live checklist, warm-up ramp, import preview, production deploy | ✅ done | `docs/M6_STATUS.md`, `docs/DEPLOY_PANEL.md` |
 | M7 | Automatic DNS connection, DNS record manager, Instantly/Smartlead export | ✅ done | `docs/M7_STATUS.md`, `docs/DNS_CONNECT.md` |
 
-**Tests:** `npm test` runs 121 tests, all passing. The 6 own-mail-server end-to-end tests run only while the `mta` compose profile is up; otherwise they are skipped.
+**Tests:** `npm test` runs 130 tests, all passing. The 6 own-mail-server end-to-end tests run only while the `mta` compose profile is up; otherwise they are skipped.
 
 ## 3. Set up on a new device
 
@@ -92,7 +92,11 @@ docs/            plan, milestone status, deploy guides
 
 - No destructive changes to existing email services, DNS, domains, mailboxes or production campaigns without approval. Never interrupt Maildoso.
 - **Never write DNS automatically.** Writes need an owner to enable them on the account, plus an approved plan or a confirmed edit, and every write is logged and can be rolled back. Never overwrite existing SPF, DKIM or DMARC: SPF is merged.
-- **Never expose SMTP passwords** in tables, logs, API responses, the browser console or **CSV exports**. Credentials are encrypted at rest. The Instantly and Smartlead push sends them server to server only.
+- **Never expose SMTP passwords** in tables, logs, API responses or the browser console. Credentials are encrypted at rest.
+  - CSV exports leave password columns empty.
+  - **Approved exception (2026-12-07):** an *owner* may download a ready-to-import Instantly or Smartlead file with passwords, like Maildoso's. It needs the typed phrase `INCLUDE PASSWORDS`, is rate-limited, is sent with `no-store`, and is audited without the values.
+  - The API push (`Send to tool`) remains the preferred way.
+- **Credential files never go into git.** `*.csv` is ignored; Maildoso exports full of passwords stay local, and should be deleted after import.
 - No rotation or switching to dodge provider limits, no filter evasion, no fake engagement, no sending to opted-out recipients. Permission-based campaigns only.
 - If a provider API or credential is missing, build the adapter and document the blocker. **Never simulate success** or show fake metrics.
 - Maildoso account creation uses paid quota, so it stays behind `allowCreate=false` unless explicitly approved.
@@ -101,7 +105,7 @@ docs/            plan, milestone status, deploy guides
 
 ## 6. Blocked on real access (not code)
 
-1. Maildoso: the API token (PAT, from app.maildoso.com → Settings → API Keys). The base URL is not in their spec, but `https://api.maildoso.com` answers with Bearer auth (probed 2026-11-28). **Health check** with the real token confirms it.
+1. Maildoso: the API token (PAT, from app.maildoso.com → Settings → API Keys). **No longer blocking the import:** Maildoso's own Instantly/Smartlead files (1,000 mailboxes, 100 domains) can be imported now via **Mailboxes → Import CSV**, previewing first. The base URL is not in their spec, but `https://api.maildoso.com` answers with Bearer auth (probed 2026-11-28). **Health check** with the real token confirms it.
 2. Seed inbox accounts for placement tests.
 3. Public DNS and HTTPS hostnames for the panel and the unsubscribe host, so Let's Encrypt can be verified for real.
 4. A mail host with port 25 open and control of reverse DNS (PTR).
@@ -124,6 +128,28 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-07: Automatic domain setup; Maildoso-format Instantly/Smartlead files
+- **Add domain asks only for the name.** On submit the server detects:
+  - the **DNS host** from the nameservers, and links the API account holding the zone if there is one (read-only);
+  - the **registrar** over RDAP: IANA bootstrap, then the registry, with no third-party service. TLDs without RDAP (e.g. .io) report unknown and nothing is guessed;
+  - the **mail provider**: the one the domain's MX already points at, else the only provider; with several candidates the operator picks.
+
+  The dialog then shows the records still to add (API / Domain Connect / copy-paste), with **Check DNS again**. Values typed by the operator are never replaced. CSV imports of up to 25 domains get the same setup. The DNS page's Connect view moved to `pages/connect.tsx` and is shared. Migration `008_domain_setup.sql` adds `domains.auto_setup`.
+- **Tool files now match Maildoso's exactly** (same headers and order), checked against the real files: Instantly has 15 columns, Smartlead 19.
+  - Tool warm-up is set to FALSE, as in the API push.
+  - **Owner-only *ready to import* variant with passwords**, approved by the user. It needs the typed `INCLUDE PASSWORDS`, is POST-only and rate-limited (10 per hour), is sent with `no-store`, and is audited as `mailbox.export_with_passwords` (who and how many, never the values).
+- **The mailbox CSV import reads both Maildoso layouts:**
+  - Smartlead's `from_email`, `user_name` and `from_name` are understood (`from_name` is split into first and last);
+  - the tools' daily-limit columns are ignored, so our provider limit and warm-up ramp apply;
+  - a row whose IMAP password differs from its SMTP password is refused rather than silently losing one.
+
+  In the user's files, IMAP equals SMTP for all 1,000 rows.
+- **The NS lookup is now fault-tolerant:** a failed lookup leaves the DNS host unknown instead of failing the Connect view.
+- `*.csv` is now gitignored, because the user's Maildoso files with passwords sit in the repo folder.
+- **Tests:** 6 new (`domainSetup.test.ts`) and 4 rewritten or added in `connect.test.ts`, for 130 in total.
+- **Browser check:** cloudflare.com, live. The registrar Cloudflare, Inc. came from RDAP, the only provider was picked, and the SPF merge was offered. The Export menu and the confirmation dialog render. Demo data was removed and the temporary user disabled.
+- **Next:** import the 1,000 Maildoso mailboxes from the user's file: Providers → Manual provider "Maildoso" (SMTP smtp.maildoso.com:587), then Mailboxes → Import CSV with "create missing domains", preview first.
 
 ### 2026-12-07: One-command install and backups
 - **`deploy/install.sh`:** a server install in one command.

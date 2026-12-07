@@ -34,9 +34,10 @@ export default function Mailboxes() {
   };
   const sortBy = (k: string) => setF((x) => ({ ...x, sort: k, dir: x.sort === k && x.dir === 'desc' ? 'asc' : 'desc' }));
   const exportUrl = `/api/mailboxes/export.csv${qs({ search: f.search, status: f.status, domainId: f.domainId, providerId: f.providerId, authStatus: f.authStatus })}`;
-  // Tool layouts: the selection if any, otherwise the provider/status filter. Password columns are always empty.
+  // Tool layouts (same as Maildoso's files): the selection if any, otherwise the provider/status filter. Passwords empty here.
   const toolCsv = (fmt: string) => `/api/mailboxes/export/${fmt}.csv${qs(selected.size ? { ids: [...selected].join(',') } : { providerId: f.providerId, status: f.status })}`;
   const [sending, setSending] = useState(false);
+  const [pwExport, setPwExport] = useState<null | 'instantly' | 'smartlead'>(null);
 
   return (
     <div className="page stack" ref={ref}>
@@ -55,8 +56,12 @@ export default function Mailboxes() {
             <summary className="btn"><Icon.download />Export</summary>
             <div className="menu-list">
               <a href={exportUrl}><b>Inventory CSV</b><span>settings and health</span></a>
-              <a href={toolCsv('instantly')}><b>Instantly layout</b><span>password columns left empty</span></a>
-              <a href={toolCsv('smartlead')}><b>Smartlead layout</b><span>password column left empty</span></a>
+              <a href={toolCsv('instantly')}><b>Instantly file</b><span>Maildoso layout, passwords left empty</span></a>
+              <a href={toolCsv('smartlead')}><b>Smartlead file</b><span>Maildoso layout, passwords left empty</span></a>
+              {can(me, 'owner') && <>
+                <button type="button" onClick={(e) => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; setPwExport('instantly'); }}><b>Instantly file, ready to import</b><span>with passwords · owner only</span></button>
+                <button type="button" onClick={(e) => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; setPwExport('smartlead'); }}><b>Smartlead file, ready to import</b><span>with passwords · owner only</span></button>
+              </>}
             </div>
           </details>
           {can(me, 'operator') && <button className="btn" onClick={() => setSending(true)}><Icon.send />Send to tool{selected.size ? ` (${selected.size})` : ''}</button>}
@@ -106,10 +111,12 @@ export default function Mailboxes() {
         </div>
         {list.data && <Pager page={f.page} pageSize={pageSize} total={list.data.total} onPage={(p) => setF({ ...f, page: p })} />}
       </div>
-      <Notice tone="plain">Passwords are encrypted at rest (AES-256-GCM) and never shown, exported or logged. CSV exports, including the Instantly and Smartlead layouts, never contain passwords. To move mailboxes into those tools with their logins, use <b>Send to tool</b>: the server sends them straight to the tool's API.</Notice>
+      <Notice tone="plain">Passwords are encrypted at rest (AES-256-GCM) and never shown or logged. CSV exports leave password columns empty. The one exception is the owner-only <b>ready to import</b> Instantly and Smartlead files, which need a typed confirmation and are recorded in the Activity log. To move mailboxes into those tools without any file, use <b>Send to tool</b>: the server sends the logins straight to the tool's API.</Notice>
       {sending && <SendToToolModal open onClose={() => setSending(false)} mailboxIds={[...selected]} providerId={f.providerId} providers={providers.data ?? []} />}
 
       <RegisterMailbox open={adding} onClose={() => setAdding(false)} providers={providers.data ?? []} onDone={() => { setAdding(false); list.reload(); }} />
+      {pwExport && <PasswordExport format={pwExport} scope={selected.size ? { ids: [...selected] } : { providerId: f.providerId || undefined, status: f.status || undefined }}
+        scopeLabel={selected.size ? `${selected.size} selected mailbox(es)` : f.providerId || f.status ? 'the mailboxes matching the current filters' : 'every mailbox'} onClose={() => setPwExport(null)} />}
       <ImportMailboxes open={importing} onClose={() => setImporting(false)} providers={providers.data ?? []} onDone={list.reload} />
       <MailboxDrawer id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} />
     </div>
@@ -265,13 +272,49 @@ function MailboxDrawer({ id, onClose, onChanged }: { id: string | null; onClose:
   );
 }
 
-const FIELD_LABEL: Record<string, string> = { email: 'Email', smtpPassword: 'Password', smtpHost: 'SMTP host', smtpPort: 'SMTP port', smtpSecurity: 'Encryption',
+const CONFIRM = 'INCLUDE PASSWORDS';
+
+/**
+ * Owner-only download of a ready-to-import Instantly/Smartlead file WITH passwords, like the files Maildoso provides.
+ * The server re-checks the role and the typed phrase, sends it with no-store, and logs who exported how many (never the values).
+ */
+function PasswordExport({ format, scope, scopeLabel, onClose }: { format: 'instantly' | 'smartlead'; scope: Record<string, unknown>; scopeLabel: string; onClose: () => void }) {
+  const [typed, setTyped] = useState('');
+  const { run, busy } = useAction();
+  const tool = format === 'instantly' ? 'Instantly' : 'Smartlead';
+  const download = () => run(() => api<string>(`/api/mailboxes/export/${format}.csv`, { method: 'POST', body: { confirm: typed, ...scope } }), `${tool} file downloaded. Delete it once imported.`)
+    .then((csv) => {
+      if (typeof csv !== 'string') return;
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `mailboxes-${format}-with-passwords-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onClose();
+    });
+  return (
+    <Modal open onClose={onClose} title={`${tool} file with passwords`}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn danger" disabled={busy || typed !== CONFIRM} onClick={download}><Icon.download />Download</button></>}>
+      <Notice tone="warn">This file holds the <b>login password of {scopeLabel}</b> in plain text, the same as the files Maildoso provides. Anyone with the file can send as these mailboxes.</Notice>
+      <ul className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+        <li>Import it into {tool} straight away, then delete it. Don't email it or put it in a shared drive.</li>
+        <li>The export is recorded in the Activity log (who, when, how many); the passwords are not.</li>
+        <li>Prefer <b>Send to tool</b>: it hands the passwords to {tool} through its API without any file.</li>
+        <li>Tool warm-up is set to off, as in our API push.</li>
+      </ul>
+      <Field label={`Type ${CONFIRM} to continue`}><input className="input mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" placeholder={CONFIRM} /></Field>
+    </Modal>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = { fullName: 'Full name', imapPassword: 'IMAP password (must match)', email: 'Email', smtpPassword: 'Password', smtpHost: 'SMTP host', smtpPort: 'SMTP port', smtpSecurity: 'Encryption',
   smtpUsername: 'SMTP username', imapHost: 'IMAP host', imapPort: 'IMAP port', firstName: 'First name', lastName: 'Last name', dailyLimit: 'Daily limit', externalId: 'External id' };
 
 /** How the uploaded headers were understood, so a wrong export (e.g. no password column) is caught before importing. */
-function ColumnMap({ c, dryRun }: { c: { mapped: Record<string, string>; ignored: string[]; missingRequired: string[] }; dryRun: boolean }) {
+function ColumnMap({ c, dryRun }: { c: { layout?: string | null; mapped: Record<string, string>; ignored: string[]; missingRequired: string[] }; dryRun: boolean }) {
   return (
     <div className="stack" style={{ gap: 8 }}>
+      {c.layout && <Notice tone="info">Recognised a <b>{c.layout === 'instantly' ? 'Instantly' : 'Smartlead'}</b> file (such as the ones Maildoso provides). Its daily-limit and warm-up columns are the tool's own settings, so they're ignored: the provider's daily limit and the warm-up ramp apply here.</Notice>}
       {dryRun && <Notice tone="plain"><b>Preview only.</b> Every row was validated against the inventory (duplicates, domains, capacity), then rolled back. Nothing was saved and no password was stored.</Notice>}
       {c.missingRequired.length > 0 && <Notice tone="bad">Missing column{c.missingRequired.length > 1 ? 's' : ''}: <b>{c.missingRequired.map((f) => FIELD_LABEL[f] ?? f).join(', ')}</b>. Without passwords the mailboxes cannot be verified or used for sending.</Notice>}
       <div className="row wrap" style={{ gap: 6 }}>

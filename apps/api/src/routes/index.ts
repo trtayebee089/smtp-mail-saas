@@ -16,6 +16,7 @@ import * as providers from '../services/providers.js';
 import * as provisioning from '../services/provisioning.js';
 import * as suppressions from '../services/suppressions.js';
 import { verifyLogin } from '../auth/auth.js';
+import { autoSetupDomain } from '../services/domainSetup.js';
 
 const actor = (req: FastifyRequest) => req.actor!;
 const uuid = z.string().uuid();
@@ -101,12 +102,27 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/domains/:id', viewer, async (req) => domains.getDomain(actor(req).orgId, idParam.parse(req.params).id));
   app.get('/api/domains/:id/health', viewer, async (req) => domainHealthReport(actor(req).orgId, idParam.parse(req.params).id));
   app.post('/api/domains', operator, async (req) => {
-    const b = domainBody.parse(req.body);
-    return domains.createDomain(actor(req), { ...b, dkimSelector: b.dkimSelector || null });
+    const b = domainBody.extend({ autoSetup: z.boolean().default(true) }).parse(req.body);
+    const d = await domains.createDomain(actor(req), { ...b, dkimSelector: b.dkimSelector || null });
+    if (!b.autoSetup) return d;
+    // Detection never blocks the domain from being added: a failure is reported, the domain stays.
+    const setup = await autoSetupDomain(actor(req), d.id, { capacityGiven: b.mailboxCapacity != null }).catch((e) => ({ error: (e as Error).message }));
+    return { ...(await domains.getDomain(actor(req).orgId, d.id)), setup };
   });
+  app.post('/api/domains/:id/auto-setup', operator, async (req) => autoSetupDomain(actor(req), idParam.parse(req.params).id, { capacityGiven: true }));
   app.post('/api/domains/import', operator, async (req) => {
-    const b = csvBody.extend({ providerId: uuid.nullable().optional() }).parse(req.body);
-    return domains.importDomainsCsv(actor(req), b.csv, { providerId: b.providerId });
+    const b = csvBody.extend({ providerId: uuid.nullable().optional(), autoSetup: z.boolean().default(true) }).parse(req.body);
+    const res = await domains.importDomainsCsv(actor(req), b.csv, { providerId: b.providerId });
+    const created = res.results.filter((r: any) => r.result === 'created' && r.id).map((r: any) => r.id as string);
+    // Small imports get the same automatic setup as a single domain; large ones use "Detect & link all" on the DNS page.
+    if (!b.autoSetup || !created.length || created.length > 25) return { ...res, autoSetup: { ran: 0, skipped: created.length } };
+    const a = actor(req);
+    const queue = [...created];
+    let ran = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let id = queue.shift(); id; id = queue.shift()) { await autoSetupDomain(a, id, { capacityGiven: true }).then(() => { ran++; }).catch(() => undefined); }
+    }));
+    return { ...res, autoSetup: { ran, skipped: 0 } };
   });
   app.patch('/api/domains/:id', operator, async (req) => {
     const b = domainBody.partial().extend({ status: z.enum(['suspended', 'pending']).optional() }).parse(req.body);

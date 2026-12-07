@@ -395,14 +395,82 @@ describe('pushing mailboxes to sending tools', () => {
     expect(JSON.stringify(bad)).not.toContain('sl-key-abcdef');
   });
 
-  it('CSV layouts never contain passwords', async () => {
+  it('CSV layouts match the files Maildoso produces, with passwords empty by default', async () => {
     const { ids } = await mailboxes();
     const inst = await exportToolCsv(orgId, 'instantly', { mailboxIds: ids });
     const lines = inst.csv.trim().split('\n');
-    expect(lines[0]).toBe('Email,First Name,Last Name,IMAP Username,IMAP Password,IMAP Host,IMAP Port,SMTP Username,SMTP Password,SMTP Host,SMTP Port,Daily Limit');
-    expect(lines[1]).toBe('m0@send.example,Anna,X,m0@send.example,,imap.p.example,993,m0@send.example,,smtp.p.example,587,30');
+    // Headers exactly as in Maildoso's Instantly / Smartlead exports.
+    expect(lines[0]).toBe('Email,First Name,Last Name,IMAP Username,IMAP Password,IMAP Host,IMAP Port,SMTP Username,SMTP Password,SMTP Host,SMTP Port,Daily Limit,Warmup Enabled,Warmup Limit,Warmup Increment');
+    expect(lines[1]).toBe('m0@send.example,Anna,X,m0@send.example,,imap.p.example,993,m0@send.example,,smtp.p.example,587,30,FALSE,80,4');
     const sl = await exportToolCsv(orgId, 'smartlead', {});
+    expect(sl.csv.split('\n')[0]).toBe('from_name,from_email,user_name,password,smtp_host,smtp_port,imap_user_name,imap_password,imap_host,imap_port,custom_tracking_url,max_email_per_day,warmup_enabled,total_warmup_per_day,daily_rampup,reply_rate_percentage,bcc,signature,different_reply_to_address');
     expect(sl.count).toBe(4);
+    expect(inst.csv).not.toContain('\r');
     expect(inst.csv + sl.csv).not.toContain(PASSWORD);
+    expect(inst.withPassword + sl.withPassword).toBe(0);
+  });
+
+  it('includes passwords only when asked, in both password columns', async () => {
+    const { ids } = await mailboxes();
+    const sl = await exportToolCsv(orgId, 'smartlead', { mailboxIds: ids.slice(0, 1) }, { includePasswords: true });
+    const row = sl.csv.trim().split('\n')[1].split(',');
+    expect(row.slice(0, 4)).toEqual(['Anna X', 'm0@send.example', 'm0@send.example', PASSWORD]);
+    expect(row[7]).toBe(PASSWORD);
+    expect(sl.withPassword).toBe(1);
+  });
+
+  it('the password export route is owner-only, needs the typed confirmation, is not cached and logs no password', async () => {
+    const { buildApp } = await import('../src/app.js');
+    const { makeUser } = await import('./helpers.js');
+    await mailboxes();
+    await makeUser(orgId, 'owner'); await makeUser(orgId, 'admin');
+    const app = await buildApp({ logger: false });
+    try {
+      const login = async (email: string) => {
+        const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: 'correct-horse-battery' } });
+        const c = res.cookies.find((x: any) => x.name === 'mi_session')!;
+        return { cookie: `mi_session=${c.value}`, 'x-csrf-token': res.json().csrfToken as string };
+      };
+      const admin = await login('admin@example.com');
+      const owner = await login('owner@example.com');
+      const url = '/api/mailboxes/export/instantly.csv';
+      expect((await app.inject({ method: 'POST', url, headers: admin, payload: { confirm: 'INCLUDE PASSWORDS' } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url, headers: owner, payload: { confirm: 'yes' } })).statusCode).toBe(400);
+      const ok = await app.inject({ method: 'POST', url, headers: owner, payload: { confirm: 'INCLUDE PASSWORDS' } });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.headers['cache-control']).toBe('no-store');
+      expect(ok.body).toContain(PASSWORD);
+      const plain = await app.inject({ method: 'GET', url, headers: owner });
+      expect(plain.body).not.toContain(PASSWORD);
+      const logs = await q(`SELECT action, metadata::text AS m FROM audit_logs WHERE action LIKE 'mailbox.export%' ORDER BY created_at`);
+      expect(logs.map((l) => l.action)).toEqual(['mailbox.export_with_passwords', 'mailbox.export']);
+      expect(logs.map((l) => l.m).join()).not.toContain(PASSWORD);
+    } finally { await app.close(); }
+  });
+
+  it('the mailbox import reads both Maildoso layouts and ignores the tools\' daily limits', async () => {
+    const { csvColumnMapping, importMailboxesCsv } = await import('../src/services/mailboxes.js');
+    const { a, p } = await mailboxes();
+    const instantly = 'Email,First Name,Last Name,IMAP Username,IMAP Password,IMAP Host,IMAP Port,SMTP Username,SMTP Password,SMTP Host,SMTP Port,Daily Limit,Warmup Enabled,Warmup Limit,Warmup Increment\n'
+      + `i1@new-one.example,Ivy,Ng,i1@new-one.example,${PASSWORD},imap.p.example,993,i1@new-one.example,${PASSWORD},smtp.p.example,587,3,TRUE,80,4\n`
+      + `i2@new-one.example,Ivo,Lu,i2@new-one.example,Other-imap-pw-9,imap.p.example,993,i2@new-one.example,${PASSWORD},smtp.p.example,587,3,TRUE,80,4\n`;
+    const smartlead = 'from_name,from_email,user_name,password,smtp_host,smtp_port,imap_user_name,imap_password,imap_host,imap_port,custom_tracking_url,max_email_per_day,warmup_enabled,total_warmup_per_day,daily_rampup,reply_rate_percentage,bcc,signature,different_reply_to_address\n'
+      + `Sam De Wit,s1@new-two.example,s1@new-two.example,${PASSWORD},smtp.p.example,587,s1@new-two.example,${PASSWORD},imap.p.example,993,,50,FALSE,50,50,30,,,\n`;
+    expect(csvColumnMapping(instantly.split('\n')[0].split(',')).layout).toBe('instantly');
+    expect(csvColumnMapping(smartlead.split('\n')[0].split(',')).layout).toBe('smartlead');
+
+    const preview = await importMailboxesCsv(a, instantly, { providerId: p.id, createMissingDomains: true, dryRun: true });
+    expect(preview.results.map((r: any) => r.result)).toEqual(['created', 'invalid']);
+    expect(preview.results[1].message).toMatch(/IMAP password differs/);
+    expect((await one(`SELECT count(*)::int n FROM mailboxes WHERE email LIKE '%new-one.example'`))!.n).toBe(0);
+
+    await importMailboxesCsv(a, instantly, { providerId: p.id, createMissingDomains: true });
+    await importMailboxesCsv(a, smartlead, { providerId: p.id, createMissingDomains: true });
+    const rows = await q(`SELECT email, first_name, last_name, smtp_username, smtp_host, smtp_port, smtp_security, imap_host, daily_limit FROM mailboxes WHERE email IN ('i1@new-one.example','s1@new-two.example') ORDER BY email`);
+    expect(rows).toEqual([
+      { email: 'i1@new-one.example', first_name: 'Ivy', last_name: 'Ng', smtp_username: 'i1@new-one.example', smtp_host: 'smtp.p.example', smtp_port: 587, smtp_security: 'starttls', imap_host: 'imap.p.example', daily_limit: 30 },
+      { email: 's1@new-two.example', first_name: 'Sam', last_name: 'De Wit', smtp_username: 's1@new-two.example', smtp_host: 'smtp.p.example', smtp_port: 587, smtp_security: 'starttls', imap_host: 'imap.p.example', daily_limit: 30 },
+    ]);
   });
 });
+

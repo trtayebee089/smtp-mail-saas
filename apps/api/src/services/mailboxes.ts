@@ -123,16 +123,18 @@ export async function registerMailbox(actor: Actor, input: RegisterInput) {
 }
 
 const ALIASES: Record<string, string[]> = {
-  email: ['email', 'email_address', 'mailbox', 'address', 'email_account'],
+  email: ['email', 'email_address', 'mailbox', 'address', 'email_account', 'from_email'],
   smtpPassword: ['smtp_password', 'password', 'pass', 'smtp_pass'],
   smtpHost: ['smtp_host', 'smtp_server', 'smtp_hostname'],
   smtpPort: ['smtp_port'],
   smtpSecurity: ['smtp_security', 'smtp_encryption', 'encryption', 'security'],
-  smtpUsername: ['smtp_username', 'smtp_user', 'username', 'login', 'smtp_login'],
+  smtpUsername: ['smtp_username', 'smtp_user', 'username', 'user_name', 'login', 'smtp_login'],
   imapHost: ['imap_host', 'imap_server'],
   imapPort: ['imap_port'],
   firstName: ['first_name', 'firstname'],
   lastName: ['last_name', 'lastname'],
+  fullName: ['from_name', 'full_name', 'name'],
+  imapPassword: ['imap_password'],
   dailyLimit: ['daily_limit', 'daily_sending_limit'],
   externalId: ['external_id', 'mailbox_id', 'id'],
 };
@@ -152,15 +154,27 @@ function normSecurity(v?: string) {
  * row by row; the CSV text itself is never stored or logged.
  */
 /** Which of our fields each CSV header maps to; unknown headers are listed so a wrong export is obvious before import. */
+/**
+ * Sending-tool layouts (Instantly, Smartlead), e.g. the ready-to-import files Maildoso produces. Their daily-limit
+ * column is the tool's own campaign setting, so it is ignored: our provider limit and warm-up ramp govern sending.
+ */
+export function detectToolLayout(norm: string[]): 'instantly' | 'smartlead' | null {
+  if (['smtp_username', 'smtp_password', 'imap_password', 'warmup_enabled'].every((h) => norm.includes(h))) return 'instantly';
+  if (['from_email', 'user_name', 'password', 'max_email_per_day'].every((h) => norm.includes(h))) return 'smartlead';
+  return null;
+}
+
 export function csvColumnMapping(headers: string[]) {
   const norm = headers.map((c) => c.trim().toLowerCase().replace(/[\s-]+/g, '_'));
+  const layout = detectToolLayout(norm);
   const mapped: Record<string, string> = {};
   for (const [field, aliases] of Object.entries(ALIASES)) {
+    if (layout && field === 'dailyLimit') continue;
     const hit = aliases.find((a) => norm.includes(a));
     if (hit) mapped[field] = hit;
   }
   const used = new Set(Object.values(mapped));
-  return { mapped, ignored: norm.filter((h) => !used.has(h)), missingRequired: ['email', 'smtpPassword'].filter((f) => !mapped[f]) };
+  return { layout, mapped, ignored: norm.filter((h) => !used.has(h)), missingRequired: ['email', 'smtpPassword'].filter((f) => !mapped[f]) };
 }
 
 class DryRunRollback extends Error {}
@@ -208,9 +222,15 @@ export async function importMailboxesCsv(actor: Actor, csvText: string, opts: { 
       if (sec === undefined) { results.push({ row, value: v.email, result: 'invalid', message: 'smtp_security must be ssl, starttls or none' }); continue; }
       const portRaw = pickCol(r, 'smtpPort');
       const imapPortRaw = pickCol(r, 'imapPort');
-      const limitRaw = pickCol(r, 'dailyLimit');
+      const limitRaw = columns.layout ? undefined : pickCol(r, 'dailyLimit');
+      // One login per mailbox: a separate IMAP password would be lost, so such a row is refused instead.
+      const imapPw = pickCol(r, 'imapPassword');
+      if (imapPw && imapPw !== pickCol(r, 'smtpPassword')) { results.push({ row, value: v.email, result: 'invalid', message: 'IMAP password differs from the SMTP password; separate IMAP logins are not supported' }); continue; }
+      let firstName = pickCol(r, 'firstName'), lastName = pickCol(r, 'lastName');
+      const full = pickCol(r, 'fullName');
+      if (!firstName && !lastName && full) { const parts = full.trim().split(/\s+/); firstName = parts[0]; lastName = parts.slice(1).join(' ') || undefined; }
       const input: RegisterInput = {
-        email: v.email, providerId: provider.id, firstName: pickCol(r, 'firstName'), lastName: pickCol(r, 'lastName'),
+        email: v.email, providerId: provider.id, firstName, lastName,
         externalId: pickCol(r, 'externalId'), smtpHost: pickCol(r, 'smtpHost'), smtpPort: portRaw ? Number(portRaw) : null,
         smtpSecurity: sec, smtpUsername: pickCol(r, 'smtpUsername'), smtpPassword: pickCol(r, 'smtpPassword'),
         imapHost: pickCol(r, 'imapHost'), imapPort: imapPortRaw ? Number(imapPortRaw) : null, dailyLimit: limitRaw ? Number(limitRaw) : null,

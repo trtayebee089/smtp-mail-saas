@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api, qs, type Paged } from '../api';
-import { useRowsIn, usePageEnter } from '../anim';
+import { gsap, reducedMotion, useRowsIn, usePageEnter } from '../anim';
 import { can, useMe } from '../App';
+import { ConnectPanel } from './connect';
 import { DkimKeys, DnsAutomation } from './domainDns';
 import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, ScoreRing, useAction, useQuery } from '../ui';
 
@@ -88,26 +89,104 @@ export default function Domains() {
   );
 }
 
+type Setup = {
+  error?: string;
+  dnsHost: { detected: string | null; link: string; account: string | null; message: string | null } | null;
+  registrar: { status: string; value?: string; message?: string };
+  provider: { status: string; id?: string; name?: string; message: string; candidates?: Array<{ id: string; name: string }> };
+  connect: any;
+};
+
+const LINK_TEXT: Record<string, string> = {
+  linked: 'linked to your API account (read-only)', already_linked: 'already linked', no_account: 'no API account for it yet',
+  no_api: 'records are added by hand or Domain Connect', not_found: 'zone not found in your API accounts', error: 'lookup failed',
+};
+
+/**
+ * Add a domain by name only. The server detects the DNS host (nameservers), the registrar (RDAP) and the mail provider
+ * (current MX, or the only provider), then this dialog shows the records still to add. Nothing writes DNS.
+ */
 function AddDomain({ open, onClose, providers, onDone }: { open: boolean; onClose: () => void; providers: any[]; onDone: () => void }) {
-  const [v, setV] = useState({ name: '', registrar: '', dnsProvider: '', providerId: '', mailboxCapacity: '', dkimSelector: '', notes: '' });
+  const blank = { name: '', providerId: '', mailboxCapacity: '', notes: '' };
+  const [v, setV] = useState(blank);
+  const [more, setMore] = useState(false);
+  const [res, setRes] = useState<{ id: string; name: string; setup: Setup } | null>(null);
   const { run, busy } = useAction();
-  const submit = () => run(() => api('/api/domains', { method: 'POST', body: {
-    name: v.name, registrar: v.registrar || null, dnsProvider: v.dnsProvider || null, providerId: v.providerId || null,
-    mailboxCapacity: v.mailboxCapacity ? Number(v.mailboxCapacity) : undefined, dkimSelector: v.dkimSelector || null, notes: v.notes || null,
-  } }), 'Domain added').then((r) => { if (r) { setV({ name: '', registrar: '', dnsProvider: '', providerId: '', mailboxCapacity: '', dkimSelector: '', notes: '' }); onDone(); } });
+  const close = () => { if (res) onDone(); setRes(null); setV(blank); setMore(false); onClose(); };
+  const submit = () => run(() => api<any>('/api/domains', { method: 'POST', body: {
+    name: v.name.trim(), providerId: v.providerId || null, mailboxCapacity: v.mailboxCapacity ? Number(v.mailboxCapacity) : undefined, notes: v.notes || null,
+  } })).then((r) => { if (r) setRes({ id: r.id, name: r.name, setup: r.setup }); });
+  const rerun = () => res && run(() => api<Setup>(`/api/domains/${res.id}/auto-setup`, { method: 'POST' })).then((s) => { if (s) setRes({ ...res, setup: s }); });
+  const recheck = () => res && run(() => api<any>(`/api/domains/${res.id}/dns/connect?refresh=true`)).then((c) => { if (c) setRes({ ...res, setup: { ...res.setup, connect: c } }); });
+  const choose = (providerId: string) => res && run(() => api(`/api/domains/${res.id}`, { method: 'PATCH', body: { providerId } })).then((ok) => { if (ok) rerun(); });
+
+  if (res) {
+    const s = res.setup;
+    return (
+      <Modal open={open} onClose={close} wide title={`${res.name} added`}
+        footer={<><button className="btn" disabled={busy} onClick={recheck}><Icon.refresh />Check DNS again</button><button className="btn primary" onClick={close}>Done</button></>}>
+        {s.error ? <Notice tone="warn">The domain was added, but automatic detection failed: {s.error}. <button className="link" onClick={rerun}>Try again</button></Notice> : <>
+          <div className="setup-grid">
+            <SetupRow icon={<Icon.dns />} label="DNS host" ok={!!s.connect?.detected?.kind && !s.connect?.detected?.error}
+              value={s.dnsHost?.detected ?? 'Not detected'} detail={s.connect?.detected?.error ?? (s.dnsHost ? `From the nameservers · ${LINK_TEXT[s.dnsHost.link] ?? s.dnsHost.link}` : '')} />
+            <SetupRow icon={<Icon.globe />} label="Registrar" ok={s.registrar.status === 'found' || s.registrar.status === 'kept'}
+              value={s.registrar.value ?? 'Unknown'} detail={s.registrar.status === 'found' ? 'From the registry (RDAP)' : s.registrar.status === 'kept' ? 'As entered' : s.registrar.message ?? ''} />
+            <SetupRow icon={<Icon.server />} label="Mail provider" ok={!!s.provider.id} value={s.provider.name ?? (s.provider.status === 'choose' ? 'Choose one' : 'None yet')} detail={s.provider.message}>
+              {s.provider.status === 'choose' && <div className="row wrap" style={{ marginTop: 6 }}>{s.provider.candidates!.map((c) => <button key={c.id} className="btn sm" disabled={busy} onClick={() => choose(c.id)}>{c.name}</button>)}</div>}
+            </SetupRow>
+          </div>
+          {s.connect && <>
+            <div className="section-title" style={{ margin: '6px 0 0' }}>Add these DNS records</div>
+            <ConnectPanel o={s.connect} reload={recheck} />
+          </>}
+        </>}
+      </Modal>
+    );
+  }
+
   return (
-    <Modal open={open} onClose={onClose} title="Add domain" footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !v.name} onClick={submit}>Add domain</button></>}>
-      <Field label="Domain name" hint="Bare domain, e.g. example.com. Validated and checked for duplicates."><input className="input" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} autoFocus /></Field>
-      <div className="grid g-2">
-        <Field label="Registrar"><input className="input" value={v.registrar} onChange={(e) => setV({ ...v, registrar: e.target.value })} placeholder="Dynadot, Namecheap…" /></Field>
-        <Field label="DNS provider"><input className="input" value={v.dnsProvider} onChange={(e) => setV({ ...v, dnsProvider: e.target.value })} placeholder="Cloudflare, registrar…" /></Field>
-        <Field label="Email infrastructure provider"><select className="select" value={v.providerId} onChange={(e) => setV({ ...v, providerId: e.target.value })}><option value="">— unassigned —</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+    <Modal open={open} onClose={close} title="Add domain" footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !v.name.trim()} onClick={submit}>{busy ? 'Detecting…' : 'Add domain'}</button></>}>
+      <Field label="Domain name" hint="e.g. example.com. The DNS host, registrar and mail provider are detected automatically.">
+        <input className="input" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && v.name.trim() && !busy) submit(); }} autoFocus placeholder="example.com" />
+      </Field>
+      {busy && <SetupProgress />}
+      <div><button type="button" className="link small" onClick={() => setMore(!more)}>{more ? 'Hide options' : 'More options'}</button></div>
+      {more && <div className="grid g-2">
+        <Field label="Mail provider" hint="Leave on automatic unless you know better."><select className="select" value={v.providerId} onChange={(e) => setV({ ...v, providerId: e.target.value })}><option value="">Automatic</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         <Field label="Mailbox capacity" hint="Defaults to the provider's per-domain maximum."><input className="input" type="number" min={0} value={v.mailboxCapacity} onChange={(e) => setV({ ...v, mailboxCapacity: e.target.value })} /></Field>
-        <Field label="DKIM selector" hint="Leave blank to use the provider's selectors."><input className="input" value={v.dkimSelector} onChange={(e) => setV({ ...v, dkimSelector: e.target.value })} /></Field>
-      </div>
-      <Field label="Notes"><textarea className="textarea" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} style={{ fontFamily: 'inherit' }} /></Field>
-      <Notice>Adding a domain never changes its DNS. The DNS tab lists the exact records to set by hand.</Notice>
+        <Field label="Notes"><textarea className="textarea" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} style={{ fontFamily: 'inherit' }} /></Field>
+      </div>}
+      <Notice tone="plain">Adding a domain never changes its DNS. Next you'll see the exact records to add.</Notice>
     </Modal>
+  );
+}
+
+const STEPS = ['Reading nameservers', 'Asking the registry', 'Matching MX to your providers', 'Working out the records'];
+/** Detection steps, revealed one after another with GSAP while the request runs. */
+function SetupProgress() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const items = ref.current?.querySelectorAll('.setup-step');
+    if (!items?.length) return;
+    if (reducedMotion()) { gsap.set(items, { opacity: 1 }); return; }
+    const tl = gsap.timeline();
+    tl.fromTo(items, { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.3, stagger: 0.55, ease: 'power2.out' });
+    return () => { tl.kill(); };
+  }, []);
+  return <div className="setup-progress" ref={ref}>{STEPS.map((t) => <div key={t} className="setup-step"><span className="spinner-dot" />{t}…</div>)}</div>;
+}
+
+function SetupRow({ icon, label, value, detail, ok, children }: { icon: ReactNode; label: string; value: string; detail: string; ok: boolean; children?: ReactNode }) {
+  return (
+    <div className={`setup-row ${ok ? 'ok' : 'warn'}`}>
+      <div className="setup-ic">{icon}</div>
+      <div style={{ minWidth: 0 }}>
+        <div className="muted small">{label}</div>
+        <div style={{ fontWeight: 600 }}>{value}</div>
+        {detail && <div className="muted small">{detail}</div>}
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -118,10 +197,10 @@ function ImportDomains({ open, onClose, providers, onDone }: { open: boolean; on
   const { run, busy } = useAction();
   const close = () => { setRes(null); setCsv(''); onClose(); };
   return (
-    <Modal open={open} onClose={close} wide title="Import domains from CSV" footer={<><button className="btn" onClick={close}>Close</button><button className="btn primary" disabled={busy || !csv} onClick={() => run(() => api('/api/domains/import', { method: 'POST', body: { csv, providerId: providerId || null } }), (r: any) => `${r.summary.created} domains imported`).then((r) => { if (r) { setRes(r); onDone(); } })}>Import</button></>}>
-      <Notice>Columns: <span className="mono">domain</span> (required), <span className="mono">registrar, dns_provider, provider, mailbox_capacity, dkim_selector, notes</span>. Header row required. Duplicates and invalid names are reported, not imported.</Notice>
+    <Modal open={open} onClose={close} wide title="Import domains from CSV" footer={<><button className="btn" onClick={close}>Close</button><button className="btn primary" disabled={busy || !csv} onClick={() => run(() => api('/api/domains/import', { method: 'POST', body: { csv, providerId: providerId || null } }), (r: any) => `${r.summary.created} domains imported${r.autoSetup?.ran ? `; DNS host, registrar and provider detected for ${r.autoSetup.ran}` : r.autoSetup?.skipped ? '; use Detect & link all on the DNS page to detect their DNS hosts' : ''}`).then((r) => { if (r) { setRes(r); onDone(); } })}>Import</button></>}>
+      <Notice>Only <span className="mono">domain</span> is required. Optional: <span className="mono">registrar, provider, mailbox_capacity, dkim_selector, notes</span>. For imports of up to 25 domains the DNS host, registrar and provider are detected automatically. Duplicates and invalid names are reported, not imported.</Notice>
       <Field label="Default provider (when the row has no provider column)"><select className="select" value={providerId} onChange={(e) => setProviderId(e.target.value)}><option value="">— none —</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-      <CsvInput value={csv} onChange={setCsv} placeholder={'domain,registrar,dns_provider,mailbox_capacity\nexample.com,Dynadot,Cloudflare,10'} />
+      <CsvInput value={csv} onChange={setCsv} placeholder={'domain\nexample.com\nexample.org'} />
       {res && <ImportResults res={res} />}
     </Modal>
   );

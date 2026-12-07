@@ -85,7 +85,9 @@ Create a token under **Settings → API tokens** and send it as `Authorization: 
 | POST | `/api/domains/:id/dns/domain-connect` · `/api/domain-connect/complete` | Signed Domain Connect link; return verified against public DNS |
 | GET/POST/PUT/DELETE | `/api/domains/:id/dns/records[/:recordId]` | Live zone records (A, AAAA, CNAME, MX, TXT), guarded, logged, can be rolled back |
 | GET/POST | `/api/tool-accounts`, `/api/tool-push/preview`, `/api/tool-push`, `/api/tool-push/:id` | Send verified mailboxes to Instantly / Smartlead through their APIs (no passwords in files) |
-| GET | `/api/mailboxes/export/instantly.csv`, `/api/mailboxes/export/smartlead.csv` | The tools' CSV layouts with password columns left empty |
+| GET | `/api/mailboxes/export/instantly.csv`, `/api/mailboxes/export/smartlead.csv` | Instantly / Smartlead files in Maildoso's exact layout, password columns empty |
+| POST | `/api/mailboxes/export/instantly.csv` · `smartlead.csv` `{ confirm: "INCLUDE PASSWORDS", ids?, providerId?, status? }` | Owner only: the same file ready to import, with passwords; `no-store`, rate-limited, audited (no values) |
+| POST | `/api/domains` (`autoSetup` default true) · `/api/domains/:id/auto-setup` | Add a domain by name; the DNS host (NS), registrar (RDAP) and mail provider (MX match or the only one) are detected, and the records to add are returned |
 
 Sending rules, failure handling and what is still unverified: [docs/M2_STATUS.md](docs/M2_STATUS.md). Pilot tooling and run-book: [docs/M3_STATUS.md](docs/M3_STATUS.md). DNS automation, DKIM, reputation and allocation: [docs/M4_STATUS.md](docs/M4_STATUS.md). Own mail server: [docs/M5_STATUS.md](docs/M5_STATUS.md). Pilot readiness and deployment: [docs/M6_STATUS.md](docs/M6_STATUS.md). Automatic DNS connection (auto-detect, Domain Connect), DNS record management and Instantly/Smartlead export: [docs/M7_STATUS.md](docs/M7_STATUS.md) and [docs/DNS_CONNECT.md](docs/DNS_CONNECT.md).
 

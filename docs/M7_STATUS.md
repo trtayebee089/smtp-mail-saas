@@ -65,4 +65,4 @@ Details and setup are in [DNS_CONNECT.md](DNS_CONNECT.md).
 | Live DNS writes through GoDaddy, DigitalOcean, Porkbun and Cloudflare | Built from documentation and tested against fakes. Needs a real account: run **Verify**, then a first reviewed plan. The GoDaddy v3 list format is parsed leniently. |
 | Domain Connect apply | Discovery is proven live. Applying needs the template onboarded by each DNS provider (Domain-Connect/Templates PR, then each provider's review). This is outside our control; until then the panel offers the API or copy-paste. |
 | Instantly / Smartlead live push | Field names come from their API docs. Instantly's duplicate response isn't documented, so we check with a search before creating. Needs real API keys; try one mailbox first. |
-| Tool CSV headers | Neither tool publishes its bulk-CSV header text. The columns follow the API field names; map any that differ in the importer. |
+| Tool CSV headers | **Resolved 2026-12-07:** the layouts now match the files Maildoso generates for Instantly and Smartlead exactly (checked against real exports). |

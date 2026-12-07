@@ -171,33 +171,58 @@ export async function listPushRuns(orgId: string) {
             FROM tool_push_runs r JOIN tool_accounts t ON t.id=r.tool_account_id WHERE r.org_id=$1 ORDER BY r.created_at DESC LIMIT 20`, [orgId]);
 }
 
-// ---------------- CSV layouts (never with passwords) ----------------
+// ---------------- CSV layouts ----------------
 
 /**
- * Column names follow each tool's API field names. Neither tool publishes its bulk-CSV header row in text
- * (both link a sample Google Sheet), so map columns in the tool's importer if its sample differs.
+ * Exactly the files Maildoso hands out for these tools (same headers, same order), so they import the same way.
+ * IMAP uses the mailbox's SMTP login, as in Maildoso's files. Tool warm-up stays off here as in the API push;
+ * the warm-up columns keep Maildoso's values only so the file shape matches. Passwords are empty unless an owner
+ * explicitly includes them (see exportToolCsv).
  */
-const LAYOUTS: Record<'instantly' | 'smartlead', Array<[string, (m: any) => unknown]>> = {
+type Row = { m: any; pw: string };
+const LAYOUTS: Record<'instantly' | 'smartlead', Array<[string, (r: Row) => unknown]>> = {
   instantly: [
-    ['Email', (m) => m.email], ['First Name', (m) => m.first_name], ['Last Name', (m) => m.last_name],
-    ['IMAP Username', (m) => m.smtp_username || m.email], ['IMAP Password', () => ''], ['IMAP Host', (m) => m.imap_host], ['IMAP Port', (m) => m.imap_port],
-    ['SMTP Username', (m) => m.smtp_username || m.email], ['SMTP Password', () => ''], ['SMTP Host', (m) => m.smtp_host], ['SMTP Port', (m) => m.smtp_port],
-    ['Daily Limit', (m) => m.daily_limit],
+    ['Email', ({ m }) => m.email], ['First Name', ({ m }) => m.first_name], ['Last Name', ({ m }) => m.last_name],
+    ['IMAP Username', ({ m }) => m.smtp_username || m.email], ['IMAP Password', ({ pw }) => pw], ['IMAP Host', ({ m }) => m.imap_host], ['IMAP Port', ({ m }) => m.imap_port],
+    ['SMTP Username', ({ m }) => m.smtp_username || m.email], ['SMTP Password', ({ pw }) => pw], ['SMTP Host', ({ m }) => m.smtp_host], ['SMTP Port', ({ m }) => m.smtp_port],
+    ['Daily Limit', ({ m }) => m.daily_limit], ['Warmup Enabled', () => 'FALSE'], ['Warmup Limit', () => 80], ['Warmup Increment', () => 4],
   ],
   smartlead: [
-    ['from_name', (m) => [m.first_name, m.last_name].filter(Boolean).join(' ')], ['from_email', (m) => m.email],
-    ['user_name', (m) => m.smtp_username || m.email], ['password', () => ''], ['smtp_host', (m) => m.smtp_host], ['smtp_port', (m) => m.smtp_port],
-    ['imap_host', (m) => m.imap_host], ['imap_port', (m) => m.imap_port], ['max_email_per_day', (m) => m.daily_limit], ['warmup_enabled', () => 'FALSE'],
+    ['from_name', ({ m }) => [m.first_name, m.last_name].filter(Boolean).join(' ')], ['from_email', ({ m }) => m.email],
+    ['user_name', ({ m }) => m.smtp_username || m.email], ['password', ({ pw }) => pw], ['smtp_host', ({ m }) => m.smtp_host], ['smtp_port', ({ m }) => m.smtp_port],
+    ['imap_user_name', ({ m }) => m.smtp_username || m.email], ['imap_password', ({ pw }) => pw], ['imap_host', ({ m }) => m.imap_host], ['imap_port', ({ m }) => m.imap_port],
+    ['custom_tracking_url', () => ''], ['max_email_per_day', ({ m }) => m.daily_limit], ['warmup_enabled', () => 'FALSE'],
+    ['total_warmup_per_day', () => 50], ['daily_rampup', () => 50], ['reply_rate_percentage', () => 30],
+    ['bcc', () => ''], ['signature', () => ''], ['different_reply_to_address', () => ''],
   ],
 };
+export const TOOL_CSV_HEADERS = { instantly: LAYOUTS.instantly.map(([h]) => h), smartlead: LAYOUTS.smartlead.map(([h]) => h) };
 
-export async function exportToolCsv(orgId: string, format: 'instantly' | 'smartlead', filter: { mailboxIds?: string[]; providerId?: string; status?: string }) {
+/** Typed by an owner to include passwords; checked server-side. */
+export const PASSWORD_EXPORT_CONFIRMATION = 'INCLUDE PASSWORDS';
+
+/**
+ * Tool CSV. Without `includePasswords` the password columns are empty (any viewer may export).
+ * With it, the caller must be an owner (enforced by the route) and passwords are decrypted for this response only:
+ * never stored, cached or logged; the audit entry records who, how many and which format, not the values.
+ */
+export async function exportToolCsv(orgId: string, format: 'instantly' | 'smartlead', filter: { mailboxIds?: string[]; providerId?: string; status?: string },
+  opts: { includePasswords?: boolean } = {}) {
   const params: unknown[] = [orgId];
   let where = 'WHERE m.org_id=$1';
   if (filter.mailboxIds?.length) { params.push(filter.mailboxIds); where += ` AND m.id = ANY($${params.length}::uuid[])`; }
   if (filter.providerId) { params.push(filter.providerId); where += ` AND m.provider_id=$${params.length}`; }
   if (filter.status) { params.push(filter.status); where += ` AND m.status=$${params.length}::mailbox_status`; }
+  if (opts.includePasswords) where += ` AND m.status NOT IN ('disabled')`;
   const rows = await q(`${MB_SELECT} ${where} ORDER BY m.email`, params);
   const cols = LAYOUTS[format];
-  return { count: rows.length, csv: stringify(rows.map((m) => cols.map(([, f]) => f(m) ?? '')), { header: true, columns: cols.map(([h]) => h) }) };
+  let withPassword = 0;
+  const data: unknown[][] = [];
+  for (const m of rows) {
+    let pw = '';
+    if (opts.includePasswords && m.credential_id) { pw = await reveal(getPool(), m.credential_id); withPassword++; }
+    data.push(cols.map(([, f]) => f({ m, pw }) ?? ''));
+    pw = '';
+  }
+  return { count: rows.length, withPassword, csv: stringify(data, { header: true, columns: cols.map(([h]) => h), record_delimiter: 'unix' }) };
 }

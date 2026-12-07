@@ -12,3 +12,7 @@ coverage/
 # Domain Connect signing key (npm run domainconnect:setup)
 .domainconnect/
 deploy/backups/
+
+# Credential exports (mailbox passwords): never commit
+*.csv
+!apps/**/test/**/*.csv

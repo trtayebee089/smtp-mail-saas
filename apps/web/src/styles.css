@@ -258,8 +258,21 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 .menu > summary { list-style: none; }
 .menu > summary::-webkit-details-marker { display: none; }
 .menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 240px; padding: 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 18px 40px -16px rgba(0,0,0,.45); display: flex; flex-direction: column; animation: menuIn .18s ease-out; }
-.menu-list a { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; color: var(--text); }
-.menu-list a:hover { background: var(--surface-3); }
-.menu-list a span { color: var(--muted); font-size: 12px; }
+.menu-list a, .menu-list button { background: none; border: 0; text-align: left; font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; color: var(--text); }
+.menu-list a:hover, .menu-list button:hover { background: var(--surface-3); }
+.menu-list a span, .menu-list button span { color: var(--muted); font-size: 12px; }
 @keyframes menuIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .menu-list { animation: none; } }
+
+/* ---- Automatic domain setup ---- */
+.setup-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 760px) { .setup-grid { grid-template-columns: 1fr; } }
+.setup-row { display: flex; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.setup-row.ok .setup-ic { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.setup-row.warn .setup-ic { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.setup-ic { flex: none; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
+.setup-progress { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.setup-step { display: flex; align-items: center; gap: 8px; opacity: 0; }
+.spinner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse-dot 1s ease-in-out infinite; }
+@keyframes pulse-dot { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .spinner-dot { animation: none; } }
