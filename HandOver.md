@@ -26,7 +26,7 @@ MailInfra is an internal control panel for our own email infrastructure. It prov
 | M6 | Pilot readiness: go-live checklist, warm-up ramp, import preview, production deploy | ✅ done | `docs/M6_STATUS.md`, `docs/DEPLOY_PANEL.md` |
 | M7 | Automatic DNS connection, DNS record manager, Instantly/Smartlead export | ✅ done | `docs/M7_STATUS.md`, `docs/DNS_CONNECT.md` |
 
-**Tests:** `npm test` runs 130 tests, all passing. The 6 own-mail-server end-to-end tests run only while the `mta` compose profile is up; otherwise they are skipped.
+**Tests:** `npm test` runs 131 tests, all passing. The 6 own-mail-server end-to-end tests run only while the `mta` compose profile is up; otherwise they are skipped.
 
 ## 3. Set up on a new device
 
@@ -128,6 +128,18 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-07: Sharp walkthrough video; 1,000-mailbox import test
+- **The walkthrough video was blurry**, because the built-in browser returns roughly 800 px screenshots, which were stretched to 1280×800.
+  - **Fix:** the 26 scenes were recaptured in headless Chrome over CDP at 2× pixel density (2560×1472 each), and the video rebuilt at **1920×1200** (`recordings/…mp4`, 15.9 MB, 1:53; still local only).
+  - The same labelled demo data was used and removed afterwards; the temporary user is disabled again.
+  - **To redo it:** capture in headless Chrome with `deviceScaleFactor: 2`, not with the browser pane.
+- **New test `importScale.test.ts`:** a synthetic file shaped like Maildoso's export (1,000 mailboxes, 100 domains × 10, 12 IMAP hosts, fake passwords).
+  - Preview and import each take about 5 s locally.
+  - The preview writes nothing, a re-run reports 1,000 duplicates, and each mailbox keeps its own IMAP host through the Instantly export.
+  - No password appears in the response or the audit log.
+- **Verification after an import is throttled** to 30 logins per minute (3 at a time), so 1,000 imported mailboxes take about 35 minutes to verify, without hammering Maildoso's SMTP.
+- **Tests:** 131 in total.
 
 ### 2026-12-07: Walkthrough recording
 - Recorded a 1:53 walkthrough of every page in the local panel: `recordings/mailinfra-walkthrough-2026-12-07.mp4` (and a `.gif`).
