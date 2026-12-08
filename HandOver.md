@@ -129,6 +129,14 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-08: Supervisor feedback, plan for a simpler phase 1
+- **The supervisor's voice note** (sent 2026-12-07, after the walkthrough) was transcribed locally with Whisper. It narrows phase 1 to **creating mailboxes on our own domains and handing them to Instantly or Smartlead**, like Maildoso.
+  - Sending, warm-up, IP rotation and campaigns are left to those tools.
+- **Plan:** `docs/PHASE1_SIMPLE_PLAN.md`. A `PRODUCT_MODE=mailboxes` switch hides the out-of-scope parts; nothing is deleted. The work goes on the branch `mvp1/mailbox-mode`.
+- **Not started yet; it waits for the user to confirm the plan.** Open questions:
+  - two unclear stretches of the audio;
+  - where real mailboxes get created: our own mail server, which needs a server, or Maildoso creation, which is paid.
+
 ### 2026-12-07: Narrated walkthrough
 - **The walkthrough video now has a voiceover** that explains, page by page, what each page is for and how it works.
   - Each scene stays on screen for as long as its narration.
