@@ -8,6 +8,18 @@ apps/web   Vite + React admin panel, GSAP animations, lazy-loaded pages (~95 KB 
 docs/      plan, status, mail-server schema for the self-hosted provider
 ```
 
+## Product mode
+
+Phase 1 is **Mailbox mode** (`PRODUCT_MODE=mailboxes`, the default in `.env.example` and `deploy/.env.production.example`). It runs the mailbox flow only:
+1. add a domain;
+2. set up its DNS;
+3. create mailboxes;
+4. hand them to Instantly or Smartlead.
+
+In this mode, sending, warm-up, pilot, reputation and suppressions are hidden from the panel. Their API routes aren't registered and their worker jobs don't run. Nothing is deleted: `PRODUCT_MODE=full` brings everything back (the code default, so existing setups are unchanged).
+- Why: [docs/PHASE1_SIMPLE_PLAN.md](docs/PHASE1_SIMPLE_PLAN.md).
+- Tester's guide: [docs/HOW_TO_TEST.md](docs/HOW_TO_TEST.md).
+
 ## Run locally
 
 Requires Node 20+ (tested on Node 24) and Docker.

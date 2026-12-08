@@ -1,9 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { api, type Paged } from '../api';
 import { GrowBar, usePageEnter, CountUp } from '../anim';
-import { can, useMe } from '../App';
+import { Link, useSearchParams } from 'react-router-dom';
+import { can, isMailboxMode, useMe } from '../App';
 import { BulkAllocationCard } from './scaleCards';
 import { Drawer, Empty, Field, fmtAgo, Icon, Notice, Pill, useAction, useQuery } from '../ui';
+
+/** One-click role addresses (transparent, not invented personas). */
+const ROLE_ADDRESSES = ['hello', 'info', 'contact', 'sales', 'support'];
 
 /** Turns "First Last" lines (or bare local parts) into mailbox specs, using a chosen address pattern. */
 function parseNames(text: string, pattern: string) {
@@ -20,12 +24,14 @@ function parseNames(text: string, pattern: string) {
 
 export default function Provisioning() {
   const me = useMe();
+  const simple = isMailboxMode(me);
   const ref = useRef<HTMLDivElement>(null);
   const batches = useQuery<any[]>('/api/provisioning/batches', { poll: 2500 });
   const domains = useQuery<Paged<any>>('/api/domains?pageSize=200&sort=name&dir=asc');
   const sys = useQuery<any>('/api/system');
   const [openBatch, setOpenBatch] = useState<string | null>(null);
-  const [domainId, setDomainId] = useState('');
+  const [params] = useSearchParams();
+  const [domainId, setDomainId] = useState(params.get('domain') ?? ''); // preselected from "Next: create mailboxes"
   const [names, setNames] = useState('');
   const [pattern, setPattern] = useState('first.last');
   const [dailyLimit, setDailyLimit] = useState('');
@@ -43,7 +49,7 @@ export default function Provisioning() {
     <div className="page stack" ref={ref} style={{ gap: 18 }}>
       <div className="grid g-3">
         {can(me, 'operator') && <div className="card" data-stagger style={{ gridColumn: 'span 2' }}>
-          <div className="card-h"><Icon.rocket /><h3>New provisioning batch</h3></div>
+          <div className="card-h"><Icon.rocket /><h3>{simple ? 'Create mailboxes on a domain' : 'New provisioning batch'}</h3></div>
           <div className="card-b stack">
             <div className="grid g-2">
               <Field label="Domain" hint={domain ? `${domain.mailbox_count}/${domain.mailbox_capacity} used · provider ${domain.provider_name ?? 'unassigned'} · DNS ${domain.status}` : 'Mailboxes are created through the domain\'s provider adapter.'}>
@@ -58,9 +64,13 @@ export default function Provisioning() {
                 <Field label="Daily limit" hint="Provider default if blank"><input className="input" type="number" min={0} value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} /></Field>
               </div>
             </div>
-            <Field label="Sender names, one per line" hint="&quot;Anna Lee&quot; becomes anna.lee@domain. A single word is used as-is as the local part. Real, identifiable sender names only.">
+            <Field label={simple ? 'Who are the mailboxes for? One per line' : 'Sender names, one per line'} hint="&quot;Anna Lee&quot; becomes anna.lee@domain. A single word is used as-is, e.g. hello@domain. Real, identifiable sender names only.">
               <textarea className="textarea" rows={7} value={names} onChange={(e) => setNames(e.target.value)} placeholder={'Anna Lee\nMark Turner\nsupport'} />
             </Field>
+            <div className="row wrap small">
+              <span className="muted">Quick add:</span>
+              {ROLE_ADDRESSES.map((r) => <button key={r} type="button" className="btn sm ghost" onClick={() => setNames((t) => (t.trim() ? t.trim() + '\n' : '') + r)}>+ {r}</button>)}
+            </div>
             {specs.length > 0 && domain && (
               <div className="row wrap small">
                 <span className="muted">Preview:</span>
@@ -72,18 +82,22 @@ export default function Provisioning() {
             <div className="row">
               <span className="muted small">Queue: concurrency {sys.data?.provisioning.concurrency ?? '…'} · max {sys.data?.provisioning.ratePerMinute ?? '…'}/min · {sys.data?.provisioning.maxAttempts ?? '…'} attempts with backoff</span>
               <span className="spacer" />
-              <button className="btn primary" disabled={busy || !domainId || !specs.length || specs.length > free} onClick={submit}><Icon.rocket />Provision {specs.length || ''} mailbox{specs.length === 1 ? '' : 'es'}</button>
+              <button className="btn primary" disabled={busy || !domainId || !specs.length || specs.length > free} onClick={submit}><Icon.rocket />{simple ? 'Create' : 'Provision'} {specs.length || ''} mailbox{specs.length === 1 ? '' : 'es'}</button>
             </div>
+            {simple && lastResult?.queued > 0 && <Notice tone="info">{lastResult.queued} mailbox(es) are being created and tested; progress is shown below. When they show <b>Active</b>, go to <Link to="/mailboxes">Mailboxes</Link> to download the Instantly or Smartlead file, or send them straight to the tool.</Notice>}
             {lastResult?.rejected?.length > 0 && <Notice tone="warn"><b>Rejected:</b> {lastResult.rejected.map((r: any) => `${r.value} (${r.reason})`).join('; ')}</Notice>}
           </div>
         </div>}
         <div className="card" data-stagger>
           <div className="card-h"><Icon.shield /><h3>How a mailbox becomes Active</h3></div>
           <div className="card-b">
-            <ol className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9 }}>
+            {simple ? <ol className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9 }}>
+              <li>The panel checks the domain has room and the address is valid</li><li>It creates the mailbox at the mail provider</li>
+              <li>It saves the password, encrypted</li><li>It logs in once to prove the mailbox works</li><li>It checks the domain's DNS records</li><li>If everything passes, the mailbox is <b>Active</b></li>
+            </ol> : <ol className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9 }}>
               <li>Validate domain, capacity and address</li><li>Create (or adopt) at provider, idempotently</li><li>Store credential encrypted</li>
               <li>Validate SMTP host, port and encryption</li><li>Connect → TLS → AUTH test</li><li>Required DNS checks ({sys.data?.requiredDnsChecks?.join(', ').toUpperCase() ?? '…'})</li><li>Mark <b>Active</b> only if all pass</li>
-            </ol>
+            </ol>}
             <Notice tone="plain">If the provider cannot create mailboxes (manual, or creation disabled), the batch is refused with the reason. Nothing is ever simulated.</Notice>
           </div>
         </div>

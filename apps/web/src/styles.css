@@ -276,3 +276,11 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 .spinner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse-dot 1s ease-in-out infinite; }
 @keyframes pulse-dot { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .spinner-dot { animation: none; } }
+
+/* Mailbox mode: the four-step "How it works" strip on the dashboard */
+.steps-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .steps-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .steps-row { grid-template-columns: 1fr; } }
+.step-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; transition: border-color .2s, transform .2s; }
+.step-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.step-n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; margin-bottom: 4px; }

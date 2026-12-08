@@ -2,11 +2,13 @@ import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { qs } from '../api';
 import { CountUp, GrowBar, usePageEnter } from '../anim';
+import { isMailboxMode, useMe } from '../App';
 import { Empty, fmtAgo, Icon, Notice, Pill, Skeleton, useQuery } from '../ui';
 
 const RANGES = [{ k: '24h', d: 1 }, { k: '7d', d: 7 }, { k: '30d', d: 30 }, { k: '90d', d: 90 }];
 
 export default function Dashboard() {
+  const simple = isMailboxMode(useMe());
   const ref = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState('30d');
   const [domainId, setDomainId] = useState('');
@@ -45,7 +47,25 @@ export default function Dashboard() {
       </div>
 
       {!data ? <div className="grid g-4">{Array.from({ length: 8 }, (_, i) => <div key={i} className="card kpi"><Skeleton w={90} /><div style={{ height: 12 }} /><Skeleton h={26} w={70} /></div>)}</div> : <>
-        <div className="grid g-4">
+        {simple ? <>
+          <div className="grid g-4">
+            <Kpi label="Domains" value={inv.domains.total} sub={`${inv.domains.active} fully set up`} icon={<Icon.globe size={14} />} />
+            <Kpi label="Mailboxes ready" value={mb.active} tone="ok" sub={mb.total ? `of ${mb.total} mailboxes` : 'No mailboxes yet'} icon={<Icon.mail size={14} />} />
+            <Kpi label="Being created" value={mb.awaiting} tone={mb.awaiting ? 'warn' : undefined} sub="created and tested automatically" />
+            <Kpi label="Need attention" value={mb.failed + mb.warning} tone={mb.failed + mb.warning ? 'bad' : undefined} sub={`${mb.failed} failed · ${mb.warning} warning`} />
+          </div>
+          <div className="card" data-stagger>
+            <div className="card-h"><Icon.rocket /><h3>How it works</h3></div>
+            <div className="card-b steps-row">
+              {[['1', 'Add your domain', 'Just type its name. The panel finds the rest.', '/domains'],
+                ['2', 'Add the DNS records', 'The panel shows exactly what to add, and checks it.', '/dns'],
+                ['3', 'Create mailboxes', 'As many as you need, on your own domain.', '/provisioning'],
+                ['4', 'Send them to your tool', 'Instantly or Smartlead: a file, or one click.', '/mailboxes']].map(([n, t, d, to]) => (
+                <Link key={n} to={to} className="step-card"><span className="step-n">{n}</span><b>{t}</b><span className="muted small">{d}</span></Link>
+              ))}
+            </div>
+          </div>
+        </> : <div className="grid g-4">
           <Kpi label="Domains" value={inv.domains.total} sub={`${inv.domains.active} active · ${inv.domains.unhealthy} need attention`} icon={<Icon.globe size={14} />} />
           <Kpi label="Mailboxes" value={mb.total} sub={`${mb.paused} paused · ${mb.disabled} disabled`} icon={<Icon.mail size={14} />} />
           <Kpi label="Active mailboxes" value={mb.active} tone="ok" sub={mb.total ? `${Math.round((mb.active / mb.total) * 100)}% of inventory` : 'No mailboxes yet'} />
@@ -54,14 +74,15 @@ export default function Dashboard() {
           <Kpi label="SMTP auth success" value={data.smtp.authSuccessRate} decimals={1} suffix="%" tone="ok" sub={`${data.smtp.auth_ok} of ${data.smtp.auth_attempted} attempts in range`} />
           <Kpi label="Provisioning success" value={data.provisioning.successRate} decimals={1} suffix="%" sub={`${data.provisioning.succeeded} ok · ${data.provisioning.failed} failed · ${data.provisioning.in_flight} in flight`} />
           <Kpi label="Avg DNS readiness" value={inv.domains.avg_readiness} suffix="/100" sub={`${inv.domains.never_checked} never checked`} />
-        </div>
+        </div>}
 
         <div className="grid g-3">
           <div className="card" data-stagger style={{ gridColumn: 'span 2' }}>
-            <div className="card-h"><h3>SMTP authentication tests</h3><span className="spacer" />
+            <div className="card-h"><h3>{simple ? 'Mailbox login checks' : 'SMTP authentication tests'}</h3><span className="spacer" />
               <div className="legend"><span><i style={{ background: 'var(--ok)' }} />Auth OK</span><span><i style={{ background: 'var(--bad)' }} />Failed</span></div></div>
             <div className="card-b">
-              {data.smtp.byDay.length ? <DayBars rows={data.smtp.byDay} from={data.range.from} to={data.range.to} /> : <Empty title="No SMTP tests in this range">Run tests from the Mailboxes page or provision a batch.</Empty>}
+              {data.smtp.byDay.length ? <DayBars rows={data.smtp.byDay} from={data.range.from} to={data.range.to} /> : simple ? <Empty title="No login checks yet">They run automatically each time a mailbox is created.</Empty>
+                : <Empty title="No SMTP tests in this range">Run tests from the Mailboxes page or provision a batch.</Empty>}
               <div className="row wrap small muted" style={{ marginTop: 12 }}>
                 <span>Connect {data.smtp.connectRate ?? '—'}%</span>·<span>TLS {data.smtp.tlsRate ?? '—'}%</span>·<span>Auth {data.smtp.authSuccessRate ?? '—'}%</span>·<span>Avg {data.smtp.avg_ms ?? '—'} ms</span>
               </div>
@@ -69,7 +90,7 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="card" data-stagger>
-            <div className="card-h"><h3>Domain authentication</h3><span className="spacer" /><Link to="/domains" className="small">Details →</Link></div>
+            <div className="card-h"><h3>{simple ? 'DNS setup' : 'Domain authentication'}</h3><span className="spacer" /><Link to="/domains" className="small">Details →</Link></div>
             <div className="card-b stack">
               {(['mx', 'spf', 'dkim', 'dmarc'] as const).map((k) => {
                 const a = inv.domains.auth[k]; const t = inv.domains.total || 1;
@@ -85,7 +106,7 @@ export default function Dashboard() {
         </div>
 
         <div className="grid g-3">
-          <div className="card" data-stagger style={{ gridColumn: 'span 2' }}>
+          {!simple && <div className="card" data-stagger style={{ gridColumn: 'span 2' }}>
             <div className="card-h"><h3>Sending &amp; reputation signals</h3><span className="spacer" /><Pill value={data.sending.hasData ? 'active' : 'not_started'} label={data.sending.hasData ? 'live' : 'no sending data yet'} /></div>
             <div className="card-b">
               {data.sending.hasData ? (
@@ -95,8 +116,8 @@ export default function Dashboard() {
                 </div>
               ) : <Notice tone="plain">No sending events in this range. No placeholder numbers are shown. {data.sending.note}</Notice>}
             </div>
-          </div>
-          <div className="card" data-stagger>
+          </div>}
+          <div className="card" data-stagger style={simple ? { gridColumn: 'span 3' } : undefined}>
             <div className="card-h"><h3>Capacity</h3><span className="spacer" /><Icon.gauge /></div>
             <div className="card-b stack">
               {cap.data ? <>
@@ -110,7 +131,7 @@ export default function Dashboard() {
         </div>
 
         <div className="card" data-stagger>
-          <div className="card-h"><h3>Recent infrastructure errors</h3><span className="spacer" /><span className="muted small">{data.errors.length} in range</span></div>
+          <div className="card-h"><h3>{simple ? 'Recent problems' : 'Recent infrastructure errors'}</h3><span className="spacer" /><span className="muted small">{data.errors.length} in range</span></div>
           {data.errors.length ? (
             <div className="table-wrap"><table className="t"><thead><tr><th>Source</th><th>Mailbox</th><th>Stage</th><th>Error</th><th>When</th></tr></thead>
               <tbody>{data.errors.map((e: any, i: number) => (

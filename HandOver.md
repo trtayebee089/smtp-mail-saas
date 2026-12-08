@@ -129,6 +129,32 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-08: Mailbox mode built (branch `mvp1/mailbox-mode`)
+- **`PRODUCT_MODE=mailboxes`** is the phase-1 simple version. It's the default in `.env.example` and `deploy/.env.production.example`; the code default stays `full`, so nothing changes elsewhere.
+  - **Panel:** only Dashboard, Domains, DNS setup, Create mailboxes, Mailboxes, Mail providers, Activity log and Settings, with plain step-by-step labels.
+  - **API:** the sending, pilot, go-live/warm-up, suppression and reputation routes are not registered (they return 404).
+  - **Worker:** the send, bounce and placement workers and the warm-up and reputation schedules don't run.
+  - `PRODUCT_MODE=full` restores everything; nothing was deleted.
+- **Guided flow:**
+  - After **Add domain**, a **Next: create mailboxes →** button opens Create mailboxes with that domain already selected.
+  - The dashboard shows the four steps as clickable cards.
+  - Create mailboxes has quick-add role addresses (hello, info, contact, sales, support) and plain explanations.
+  - **Deliberate change from the plan:** there is no random person-name generator. The brief forbids concealing sender identity, so mailboxes are for real names or role addresses.
+- **Docs:** `docs/HOW_TO_TEST.md` is a one-page tester's guide for the supervisor. README has a *Product mode* section.
+- **Tests:** `productMode.test.ts` covers both modes. The full suite: 133, of which 127 passed and 6 were skipped (the mail-server container was off). Typecheck and build pass.
+- **Browser check (headless Chrome):**
+  - the navigation shows only the phase-1 pages;
+  - adding a domain leads to Next, which leads to Create mailboxes with the domain preselected;
+  - the quick-add preview works;
+  - `/campaigns` and `/golive` redirect to the dashboard.
+
+  The test data was removed and the temporary user disabled.
+- **Local `.env` now has `PRODUCT_MODE=mailboxes`.**
+- **Not done yet:**
+  - a shorter walkthrough video for Mailbox mode;
+  - DNS re-checks are still manual (**Check DNS again**), not automatic.
+- **Still blocked:** creating *real* mailboxes needs our mail server deployed (a server with port 25) or Maildoso creation enabled (paid, needs the token and approval).
+
 ### 2026-12-08: Supervisor feedback, plan for a simpler phase 1
 - **The supervisor's voice note** (sent 2026-12-07, after the walkthrough) was transcribed locally with Whisper. It narrows phase 1 to **creating mailboxes on our own domains and handing them to Instantly or Smartlead**, like Maildoso.
   - Sending, warm-up, IP rotation and campaigns are left to those tools.

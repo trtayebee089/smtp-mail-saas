@@ -19,13 +19,17 @@ const GoLive = lazy(() => import('./pages/GoLive'));
 const Dns = lazy(() => import('./pages/Dns'));
 const ConnectReturn = lazy(() => import('./pages/Dns').then((m) => ({ default: m.ConnectReturn })));
 
-export type Me = { id: string; email: string; name: string; role: 'owner' | 'admin' | 'operator' | 'viewer' };
+export type Mode = 'full' | 'mailboxes';
+export type Me = { id: string; email: string; name: string; role: 'owner' | 'admin' | 'operator' | 'viewer'; mode?: Mode };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx)!;
 const RANK = { viewer: 0, operator: 1, admin: 2, owner: 3 };
 export const can = (me: Me, role: keyof typeof RANK) => RANK[me.role] >= RANK[role];
+/** Phase-1 Mailbox mode hides sending, warm-up, pilot, reputation and suppressions (see docs/PHASE1_SIMPLE_PLAN.md). */
+export const isMailboxMode = (me: Me) => me.mode === 'mailboxes';
 
-const NAV = [
+type NavItem = { section: string } | { to: string; label: string; icon: (p: { size?: number }) => JSX.Element; title: string; crumb: string };
+const NAV: NavItem[] = [
   { section: 'Overview' },
   { to: '/', label: 'Dashboard', icon: Icon.dashboard, title: 'Dashboard', crumb: 'Real-time infrastructure overview' },
   { to: '/golive', label: 'Go-live checklist', icon: Icon.flag, title: 'Go-live checklist', crumb: 'What still blocks the pilot, measured from live data' },
@@ -43,14 +47,29 @@ const NAV = [
   { to: '/suppressions', label: 'Suppressions', icon: Icon.ban, title: 'Suppression list', crumb: 'Unsubscribes, hard bounces and complaints' },
   { to: '/activity', label: 'Activity log', icon: Icon.list, title: 'Activity log', crumb: 'Audit trail of sensitive operations' },
   { to: '/settings', label: 'Settings', icon: Icon.gear, title: 'Settings', crumb: 'Users, API tokens and system configuration' },
-] as const;
+];
+
+/** Mailbox mode: the phase-1 flow only, in the order it is used, with plain labels. */
+const NAV_MAILBOXES: NavItem[] = [
+  { section: 'Overview' },
+  { to: '/', label: 'Dashboard', icon: Icon.dashboard, title: 'Dashboard', crumb: 'Your domains and mailboxes at a glance' },
+  { section: 'Mailboxes' },
+  { to: '/domains', label: 'Domains', icon: Icon.globe, title: 'Domains', crumb: 'Step 1: add your domain' },
+  { to: '/dns', label: 'DNS setup', icon: Icon.dns, title: 'DNS setup', crumb: 'Step 2: add the DNS records your domain needs' },
+  { to: '/provisioning', label: 'Create mailboxes', icon: Icon.rocket, title: 'Create mailboxes', crumb: 'Step 3: create as many mailboxes as you need' },
+  { to: '/mailboxes', label: 'Mailboxes', icon: Icon.mail, title: 'Mailboxes', crumb: 'Step 4: check them and send them to Instantly or Smartlead' },
+  { section: 'Admin' },
+  { to: '/providers', label: 'Mail providers', icon: Icon.server, title: 'Mail providers', crumb: 'Where mailboxes are created: our own mail server or Maildoso' },
+  { to: '/activity', label: 'Activity log', icon: Icon.list, title: 'Activity log', crumb: 'Who did what, and when' },
+  { to: '/settings', label: 'Settings', icon: Icon.gear, title: 'Settings', crumb: 'Team, connected tools and system settings' },
+];
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const navigate = useNavigate();
   useEffect(() => {
     setUnauthorizedHandler(() => { setMe(null); setCsrf(null); });
-    api<{ user: Me; csrfToken: string | null }>('/api/auth/me').then((r) => { setCsrf(r.csrfToken); setMe(r.user); }).catch(() => setMe(null));
+    api<{ user: Me; csrfToken: string | null; mode?: Mode }>('/api/auth/me').then((r) => { setCsrf(r.csrfToken); setMe({ ...r.user, mode: r.mode }); }).catch(() => setMe(null));
   }, []);
   if (me === undefined) return <div className="login-wrap"><div className="spinner" /></div>;
   if (!me) return <Login onDone={(u) => { setMe(u); navigate('/'); }} />;
@@ -67,7 +86,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const navRef = useRef<HTMLElement>(null);
   const indRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const current = NAV.find((n) => 'to' in n && (n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to))) as Extract<(typeof NAV)[number], { to: string }> | undefined;
+  const mailboxMode = isMailboxMode(me);
+  const nav = mailboxMode ? NAV_MAILBOXES : NAV;
+  const current = nav.find((n) => 'to' in n && (n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to))) as Extract<NavItem, { to: string }> | undefined;
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'dark');
 
   // Sliding active indicator in the sidebar.
@@ -101,11 +122,11 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark"><Icon.mail size={16} /></div>
-          <div><div className="brand-name">MailInfra</div><div className="brand-sub">Internal control panel · MVP 1</div></div>
+          <div><div className="brand-name">MailInfra</div><div className="brand-sub">{mailboxMode ? 'Mailbox setup · phase 1' : 'Internal control panel · MVP 1'}</div></div>
         </div>
         <nav className="nav" ref={navRef}>
           <div ref={indRef} className="nav-indicator" />
-          {NAV.map((n, i) => 'section' in n
+          {nav.map((n, i) => 'section' in n
             ? <div key={i} className="nav-section">{n.section}</div>
             : <NavLink key={n.to} to={n.to} end={n.to === '/'}><n.icon />{n.label}</NavLink>)}
         </nav>
@@ -129,13 +150,15 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <Route path="/mailboxes" element={<Mailboxes />} />
               <Route path="/provisioning" element={<Provisioning />} />
               <Route path="/providers" element={<Providers />} />
-              <Route path="/campaigns" element={<Campaigns />} />
-              <Route path="/pilot" element={<Pilot />} />
-              <Route path="/reputation" element={<Reputation />} />
-              <Route path="/suppressions" element={<Suppressions />} />
+              {!mailboxMode && <>
+                <Route path="/campaigns" element={<Campaigns />} />
+                <Route path="/pilot" element={<Pilot />} />
+                <Route path="/reputation" element={<Reputation />} />
+                <Route path="/suppressions" element={<Suppressions />} />
+                <Route path="/golive" element={<GoLive />} />
+              </>}
               <Route path="/activity" element={<Activity />} />
               <Route path="/settings" element={<Settings />} />
-              <Route path="/golive" element={<GoLive />} />
               <Route path="/dns" element={<Dns />} />
               <Route path="/dns/connect-return" element={<ConnectReturn />} />
               <Route path="*" element={<Navigate to="/" />} />
@@ -166,9 +189,9 @@ function Login({ onDone }: { onDone: (u: Me) => void }) {
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api<{ user: Me; csrfToken: string }>('/api/auth/login', { method: 'POST', body: { email, password } });
+      const r = await api<{ user: Me; csrfToken: string; mode?: Mode }>('/api/auth/login', { method: 'POST', body: { email, password } });
       setCsrf(r.csrfToken);
-      gsap.to(card.current, { autoAlpha: 0, y: -10, duration: 0.25, onComplete: () => onDone(r.user) });
+      gsap.to(card.current, { autoAlpha: 0, y: -10, duration: 0.25, onComplete: () => onDone({ ...r.user, mode: r.mode }) });
     } catch (err) {
       toast('bad', (err as Error).message);
       if (!reducedMotion()) gsap.fromTo(card.current, { x: -8 }, { x: 0, duration: 0.5, ease: 'elastic.out(1, 0.3)' });

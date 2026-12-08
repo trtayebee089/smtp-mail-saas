@@ -13,6 +13,11 @@ const csv = (s: string | undefined) =>
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /**
+   * 'mailboxes' = phase-1 Mailbox mode: domains, DNS, mailbox creation and hand-off to sending tools only.
+   * Sending, warm-up, pilot, reputation and suppressions are hidden (not deleted). 'full' = everything.
+   */
+  PRODUCT_MODE: z.enum(['full', 'mailboxes']).default('full'),
   PORT: z.coerce.number().int().default(4100),
   APP_ORIGIN: z.string().default('http://localhost:5180'),
   LOG_LEVEL: z.string().default('info'),

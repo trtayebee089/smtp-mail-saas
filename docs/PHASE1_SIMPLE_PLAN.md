@@ -10,6 +10,8 @@
 
 Sending, warm-up, IP rotation and campaigns are left to those tools.
 
+**Status (2026-12-08):** steps 1–4 and the test guide are built on `mvp1/mailbox-mode` (see the HandOver change log). The shorter walkthrough video is still to do. Bulk creation uses real names or role addresses rather than generated persona names, because the brief forbids concealing sender identity.
+
 ## Approach
 
 The full product is kept. A **`PRODUCT_MODE=mailboxes`** switch, the default for the test version, hides everything outside phase 1:

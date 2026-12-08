@@ -14,7 +14,7 @@ const actor = (req: FastifyRequest) => req.actor!;
 const uuid = z.string().uuid();
 const idParam = z.object({ id: uuid });
 
-export async function registerScaleRoutes(app: FastifyInstance) {
+export async function registerScaleRoutes(app: FastifyInstance, opts: { reputation?: boolean } = {}) {
   const viewer = { preHandler: requireRole('viewer') };
   const operator = { preHandler: requireRole('operator') };
   const admin = { preHandler: requireRole('admin') };
@@ -60,29 +60,31 @@ export async function registerScaleRoutes(app: FastifyInstance) {
   app.post('/api/dkim/:id/retire', admin, async (req) => { await dkim.retireDkimKey(actor(req), idParam.parse(req.params).id); return { ok: true }; });
 
   // ---- Reputation ----
-  app.get('/api/reputation', viewer, async (req) => rep.reputationOverview(actor(req).orgId));
-  app.post('/api/sending-ips', admin, async (req) => rep.addSendingIp(actor(req), z.object({
-    ip: z.string(), providerId: uuid.nullable().optional(), expectedPtr: z.string().max(253).nullable().optional(), notes: z.string().max(500).nullable().optional() }).parse(req.body)));
-  app.post('/api/reputation/check', operator, async (req) => {
-    const b = z.object({ domainIds: z.array(uuid).max(5000).default([]), ipIds: z.array(uuid).max(1000).default([]) }).parse(req.body ?? {});
-    const orgId = actor(req).orgId;
-    let domainIds = b.domainIds, ipIds = b.ipIds;
-    if (!domainIds.length && !ipIds.length) {
-      domainIds = (await q(`SELECT id FROM domains WHERE org_id=$1`, [orgId])).map((r) => r.id);
-      ipIds = (await q(`SELECT id FROM sending_ips WHERE org_id=$1`, [orgId])).map((r) => r.id);
-    }
-    if (domainIds.length + ipIds.length <= 20) {
-      const domains = []; const ips = [];
-      for (const id of domainIds) domains.push(await rep.checkDomainReputation(orgId, id));
-      for (const id of ipIds) ips.push(await rep.checkIpReputation(orgId, id));
-      return { mode: 'inline', domains, ips };
-    }
-    await queue(QUEUE_NAMES.dns).addBulk([
-      ...domainIds.map((id) => ({ name: 'rep-domain', data: { orgId, id }, opts: { jobId: `rep-d-${id}-${Math.floor(Date.now() / 60000)}` } })),
-      ...ipIds.map((id) => ({ name: 'rep-ip', data: { orgId, id }, opts: { jobId: `rep-i-${id}-${Math.floor(Date.now() / 60000)}` } })),
-    ]);
-    return { mode: 'queued', queued: domainIds.length + ipIds.length };
-  });
+  if (opts.reputation !== false) {
+    app.get('/api/reputation', viewer, async (req) => rep.reputationOverview(actor(req).orgId));
+    app.post('/api/sending-ips', admin, async (req) => rep.addSendingIp(actor(req), z.object({
+      ip: z.string(), providerId: uuid.nullable().optional(), expectedPtr: z.string().max(253).nullable().optional(), notes: z.string().max(500).nullable().optional() }).parse(req.body)));
+    app.post('/api/reputation/check', operator, async (req) => {
+      const b = z.object({ domainIds: z.array(uuid).max(5000).default([]), ipIds: z.array(uuid).max(1000).default([]) }).parse(req.body ?? {});
+      const orgId = actor(req).orgId;
+      let domainIds = b.domainIds, ipIds = b.ipIds;
+      if (!domainIds.length && !ipIds.length) {
+        domainIds = (await q(`SELECT id FROM domains WHERE org_id=$1`, [orgId])).map((r) => r.id);
+        ipIds = (await q(`SELECT id FROM sending_ips WHERE org_id=$1`, [orgId])).map((r) => r.id);
+      }
+      if (domainIds.length + ipIds.length <= 20) {
+        const domains = []; const ips = [];
+        for (const id of domainIds) domains.push(await rep.checkDomainReputation(orgId, id));
+        for (const id of ipIds) ips.push(await rep.checkIpReputation(orgId, id));
+        return { mode: 'inline', domains, ips };
+      }
+      await queue(QUEUE_NAMES.dns).addBulk([
+        ...domainIds.map((id) => ({ name: 'rep-domain', data: { orgId, id }, opts: { jobId: `rep-d-${id}-${Math.floor(Date.now() / 60000)}` } })),
+        ...ipIds.map((id) => ({ name: 'rep-ip', data: { orgId, id }, opts: { jobId: `rep-i-${id}-${Math.floor(Date.now() / 60000)}` } })),
+      ]);
+      return { mode: 'queued', queued: domainIds.length + ipIds.length };
+    });
+  }
 
   // ---- Bulk allocation ----
   const allocBody = z.object({

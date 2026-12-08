@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api, qs, type Paged } from '../api';
 import { gsap, reducedMotion, useRowsIn, usePageEnter } from '../anim';
+import { useNavigate } from 'react-router-dom';
 import { can, useMe } from '../App';
 import { ConnectPanel } from './connect';
 import { DkimKeys, DnsAutomation } from './domainDns';
@@ -112,6 +113,7 @@ function AddDomain({ open, onClose, providers, onDone }: { open: boolean; onClos
   const [more, setMore] = useState(false);
   const [res, setRes] = useState<{ id: string; name: string; setup: Setup } | null>(null);
   const { run, busy } = useAction();
+  const navigate = useNavigate();
   const close = () => { if (res) onDone(); setRes(null); setV(blank); setMore(false); onClose(); };
   const submit = () => run(() => api<any>('/api/domains', { method: 'POST', body: {
     name: v.name.trim(), providerId: v.providerId || null, mailboxCapacity: v.mailboxCapacity ? Number(v.mailboxCapacity) : undefined, notes: v.notes || null,
@@ -124,7 +126,9 @@ function AddDomain({ open, onClose, providers, onDone }: { open: boolean; onClos
     const s = res.setup;
     return (
       <Modal open={open} onClose={close} wide title={`${res.name} added`}
-        footer={<><button className="btn" disabled={busy} onClick={recheck}><Icon.refresh />Check DNS again</button><button className="btn primary" onClick={close}>Done</button></>}>
+        footer={<><button className="btn" disabled={busy} onClick={recheck}><Icon.refresh />Check DNS again</button><button className="btn" onClick={close}>Done</button>
+          <button className="btn primary" disabled={!s.provider?.id} title={s.provider?.id ? undefined : 'Choose a mail provider first'}
+            onClick={() => { const id = res.id; close(); navigate(`/provisioning?domain=${id}`); }}>Next: create mailboxes →</button></>}>
         {s.error ? <Notice tone="warn">The domain was added, but automatic detection failed: {s.error}. <button className="link" onClick={rerun}>Try again</button></Notice> : <>
           <div className="setup-grid">
             <SetupRow icon={<Icon.dns />} label="DNS host" ok={!!s.connect?.detected?.kind && !s.connect?.detected?.error}

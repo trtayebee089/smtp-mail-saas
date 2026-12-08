@@ -81,7 +81,9 @@ export function startWorkers() {
     { connection: redis(), concurrency: 4, limiter: { max: 120, duration: 60_000 } },
   );
 
-  const send = new Worker(
+  // Mailbox mode: the sending, bounce-polling and placement workers are never started.
+  const full = config.PRODUCT_MODE === 'full';
+  const send = full && new Worker(
     QUEUE_NAMES.send,
     async (job: Job) => {
       if (job.name === 'sweep') return sweepOrphanedMessages();
@@ -94,7 +96,7 @@ export function startWorkers() {
     { connection: redis(), concurrency: config.SEND_CONCURRENCY, limiter: { max: config.SEND_RATE_PER_MINUTE, duration: 60_000 } },
   );
 
-  const bounces = new Worker(
+  const bounces = full && new Worker(
     QUEUE_NAMES.bounces,
     async (job: Job) => {
       if (job.name === 'sweep') {
@@ -108,7 +110,7 @@ export function startWorkers() {
     { connection: redis(), concurrency: 3 },
   );
 
-  const placement = new Worker(
+  const placement = full && new Worker(
     QUEUE_NAMES.placement,
     async (job: Job) => {
       const r = await checkPlacement(job.data.testId);
@@ -118,11 +120,12 @@ export function startWorkers() {
     { connection: redis(), concurrency: 2 },
   );
 
-  for (const w of [provisioning, tests, dns, send, bounces, placement]) {
+  const all = [provisioning, tests, dns, send, bounces, placement].filter((w): w is Worker => !!w);
+  for (const w of all) {
     w.on('failed', (job, err) => log('job failed', { queue: w.name, id: job?.id, err: err.message }));
     w.on('error', (err) => log('worker error', { queue: w.name, err: err.message }));
   }
-  return [provisioning, tests, dns, send, bounces, placement];
+  return all;
 }
 
 /**
@@ -151,6 +154,11 @@ async function main() {
   await migrate((m) => log(`migrate: ${m}`));
   const workers = startWorkers();
   await recoverLiveJobs();
+  if (config.PRODUCT_MODE !== 'full') {
+    // Mailbox mode: only the DNS sweep runs; sending, bounce, reputation and warm-up schedules are removed.
+    for (const [q, id] of [[QUEUE_NAMES.send, 'send-sweep'], [QUEUE_NAMES.bounces, 'bounce-sweep'], [QUEUE_NAMES.dns, 'reputation-sweep'], [QUEUE_NAMES.dns, 'warmup-sweep']] as const)
+      await queue(q).removeJobScheduler(id).catch(() => undefined);
+  } else {
   await queue(QUEUE_NAMES.send).upsertJobScheduler('send-sweep', { every: 5 * 60_000 }, { name: 'sweep', data: {} });
   if (config.BOUNCE_POLLING_ENABLED) {
     await queue(QUEUE_NAMES.bounces).upsertJobScheduler('bounce-sweep', { every: config.BOUNCE_POLL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
@@ -160,8 +168,9 @@ async function main() {
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('reputation-sweep', { every: config.REPUTATION_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'rep-sweep', data: {} });
   // Warm-up steps are idempotent per UTC day, so an hourly sweep picks up new days promptly and safely.
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('warmup-sweep', { every: 60 * 60_000 }, { name: 'warmup', data: {} });
+  }
   await queue(QUEUE_NAMES.dns).upsertJobScheduler('dns-sweep', { every: config.DNS_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'sweep', data: {} });
-  log('workers started', { concurrency: config.PROVISIONING_CONCURRENCY, ratePerMinute: config.PROVISIONING_RATE_PER_MINUTE });
+  log('workers started', { mode: config.PRODUCT_MODE, concurrency: config.PROVISIONING_CONCURRENCY, ratePerMinute: config.PROVISIONING_RATE_PER_MINUTE });
   const shutdown = async () => {
     await Promise.all(workers.map((w) => w.close()));
     await closeQueues();

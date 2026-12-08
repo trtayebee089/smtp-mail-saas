@@ -60,11 +60,13 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   // RFC 8058 one-click unsubscribe POSTs are form-encoded; keep the raw string (only /u/:token reads it).
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4096 }, (_req, body, done) => done(null, body));
 
+  // Mailbox mode (phase 1) leaves out sending, pilot, go-live/warm-up/suppressions and reputation routes.
+  const full = config.PRODUCT_MODE === 'full';
   await registerRoutes(app);
-  await registerSendingRoutes(app);
-  await registerPilotRoutes(app);
-  await registerScaleRoutes(app);
-  await registerGoLiveRoutes(app);
+  if (full) await registerSendingRoutes(app);
+  if (full) await registerPilotRoutes(app);
+  await registerScaleRoutes(app, { reputation: full });
+  if (full) await registerGoLiveRoutes(app);
   await registerConnectRoutes(app);
 
   // Serve the built admin panel (apps/web/dist) in production.

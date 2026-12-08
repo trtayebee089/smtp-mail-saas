@@ -50,7 +50,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const s = await createSession(user.id, req.ip, req.headers['user-agent'] ?? null);
     reply.setCookie(SESSION_COOKIE, s.token, { httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'strict', path: '/', expires: s.expires });
     await audit({ orgId: user.org_id, userId: user.id, label: user.email, role: user.role, ip: req.ip }, 'auth.login');
-    return { user: { id: user.id, email: user.email, name: user.name, role: user.role }, csrfToken: s.csrf };
+    return { user: { id: user.id, email: user.email, name: user.name, role: user.role }, csrfToken: s.csrf, mode: config.PRODUCT_MODE };
   });
   app.post('/api/auth/logout', async (req, reply) => {
     const token = req.cookies?.[SESSION_COOKIE];
@@ -60,7 +60,7 @@ export async function registerRoutes(app: FastifyInstance) {
   });
   app.get('/api/auth/me', async (req) => {
     const a = await resolveActor(req);
-    return { user: { id: a.userId, email: a.label, name: a.name, role: a.role }, csrfToken: a.csrfToken ?? null };
+    return { user: { id: a.userId, email: a.label, name: a.name, role: a.role }, csrfToken: a.csrfToken ?? null, mode: config.PRODUCT_MODE };
   });
 
   // ---------- Dashboard / analytics ----------
@@ -216,22 +216,24 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/provisioning/jobs/:id/retry', operator, async (req) => provisioning.retryJob(actor(req), idParam.parse(req.params).id));
   app.post('/api/provisioning/jobs/:id/cancel', operator, async (req) => provisioning.cancelJob(actor(req), idParam.parse(req.params).id));
 
-  // ---------- Suppressions ----------
-  app.get('/api/suppressions', viewer, async (req) =>
-    suppressions.listSuppressions(actor(req).orgId, pageQuery.extend({ search: z.string().max(200).optional(), reason: z.string().optional() }).parse(req.query)));
-  app.post('/api/suppressions', operator, async (req) =>
-    suppressions.addSuppressions(actor(req), z.object({ entries: z.array(z.object({ email: z.string().max(320), reason: z.string().optional() })).min(1).max(10000) }).parse(req.body).entries));
-  app.post('/api/suppressions/import', operator, async (req) => suppressions.importSuppressionsCsv(actor(req), csvBody.parse(req.body).csv));
-  app.get('/api/suppressions/export.csv', viewer, async (req, reply) =>
-    reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', 'attachment; filename="suppressions.csv"')
-      .send(await suppressions.exportSuppressionsCsv(actor(req).orgId)));
-  app.delete('/api/suppressions/:id', admin, async (req) =>
-    suppressions.removeSuppression(actor(req), Number(z.object({ id: z.coerce.number().int() }).parse(req.params).id), z.object({ justification: z.string() }).parse(req.body).justification));
-  app.post('/api/suppressions/check', viewer, async (req) => {
-    const { emails } = z.object({ emails: z.array(z.string().max(320)).min(1).max(10000) }).parse(req.body);
-    const hit = await suppressions.isSuppressed(actor(req).orgId, emails);
-    return { suppressed: Object.fromEntries(hit) };
-  });
+  // ---------- Suppressions (sending only; hidden in Mailbox mode) ----------
+  if (config.PRODUCT_MODE === 'full') {
+    app.get('/api/suppressions', viewer, async (req) =>
+      suppressions.listSuppressions(actor(req).orgId, pageQuery.extend({ search: z.string().max(200).optional(), reason: z.string().optional() }).parse(req.query)));
+    app.post('/api/suppressions', operator, async (req) =>
+      suppressions.addSuppressions(actor(req), z.object({ entries: z.array(z.object({ email: z.string().max(320), reason: z.string().optional() })).min(1).max(10000) }).parse(req.body).entries));
+    app.post('/api/suppressions/import', operator, async (req) => suppressions.importSuppressionsCsv(actor(req), csvBody.parse(req.body).csv));
+    app.get('/api/suppressions/export.csv', viewer, async (req, reply) =>
+      reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', 'attachment; filename="suppressions.csv"')
+        .send(await suppressions.exportSuppressionsCsv(actor(req).orgId)));
+    app.delete('/api/suppressions/:id', admin, async (req) =>
+      suppressions.removeSuppression(actor(req), Number(z.object({ id: z.coerce.number().int() }).parse(req.params).id), z.object({ justification: z.string() }).parse(req.body).justification));
+    app.post('/api/suppressions/check', viewer, async (req) => {
+      const { emails } = z.object({ emails: z.array(z.string().max(320)).min(1).max(10000) }).parse(req.body);
+      const hit = await suppressions.isSuppressed(actor(req).orgId, emails);
+      return { suppressed: Object.fromEntries(hit) };
+    });
+  }
 
   // ---------- Activity log ----------
   app.get('/api/audit-logs', viewer, async (req) => {
