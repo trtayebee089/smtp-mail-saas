@@ -50,7 +50,7 @@ function bulkEnter(el: Element, done: () => void) { gsap.fromTo(el, { autoAlpha:
         <select v-model="f.status" class="select" @change="f.page = 1"><option value="">All statuses</option><option v-for="s in STATUSES" :key="s">{{ s }}</option></select>
         <select v-model="f.authStatus" class="select" @change="f.page = 1"><option value="">Any auth</option><option value="ok">Auth OK</option><option value="failed">Auth failed</option><option value="unknown">Untested</option></select>
         <select v-model="f.domainId" class="select" @change="f.page = 1"><option value="">All domains</option><option v-for="d in domains.data.value?.items ?? []" :key="d.id" :value="d.id">{{ d.name }}</option></select>
-        <select v-model="f.providerId" class="select" @change="f.page = 1"><option value="">All providers</option><option v-for="p in providers.data.value ?? []" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+        <select v-if="can('owner')" v-model="f.providerId" class="select" @change="f.page = 1"><option value="">All providers</option><option v-for="p in providers.data.value ?? []" :key="p.id" :value="p.id">{{ p.name }}</option></select>
         <span class="spacer" />
         <details class="menu">
           <summary class="btn"><Icon name="download" />Export</summary>

@@ -77,7 +77,7 @@ const AUTH_TYPES = ['mx', 'spf', 'dkim', 'dmarc'] as const;
       </template>
       <div v-else class="stack">
         <div class="grid g-2">
-          <Field label="Provider">
+          <Field v-if="can('owner')" label="Mail server">
             <select class="select" :value="edit.providerId ?? ''" @change="edit.providerId = ($event.target as HTMLSelectElement).value || null">
               <option value="">— unassigned —</option><option v-for="p in providers" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>

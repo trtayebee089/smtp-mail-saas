@@ -22,6 +22,7 @@ export type ProviderRow = {
   spf_include: string | null;
   dkim_selectors: string[];
   enabled: boolean;
+  is_default: boolean;
 };
 
 /** A mailbox as the provider reports it. */

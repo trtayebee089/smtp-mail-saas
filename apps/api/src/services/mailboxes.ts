@@ -59,6 +59,19 @@ export async function getMailbox(orgId: string, id: string, db: Db = getPool()) 
   return { ...m, tests, jobs };
 }
 
+/**
+ * The stored SMTP password of one mailbox, for pasting into a sending tool. Decrypted for this response only;
+ * the audit entry records who and which mailbox, never the value.
+ */
+export async function revealMailboxPassword(actor: Actor, id: string) {
+  const m = await one<{ email: string; credential_id: string | null }>(`SELECT email, credential_id FROM mailboxes WHERE id=$1 AND org_id=$2`, [id, actor.orgId]);
+  if (!m) throw notFound('Mailbox');
+  if (!m.credential_id) throw badRequest('No password is stored for this mailbox');
+  const password = await reveal(getPool(), m.credential_id);
+  await audit(actor, 'mailbox.reveal_password', { type: 'mailbox', id }, { email: m.email });
+  return { password };
+}
+
 // ---------------- Registration of existing mailboxes (manual provider / import) ----------------
 
 export type RegisterInput = {

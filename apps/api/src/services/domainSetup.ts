@@ -9,13 +9,13 @@ import { connectDeps, connectOverview } from './domainConnect.js';
  * Automatic setup right after a domain is added, so nobody types a DNS host, registrar or provider:
  *   - DNS host: from the domain's public NS records (and, if an API account of that host holds the zone, it is linked, read-only);
  *   - registrar: from the registry over RDAP;
- *   - mail provider: the provider whose expected MX hosts the domain already points at, else the only enabled provider;
+ *   - mail provider: the provider whose expected MX hosts the domain already points at, else the default provider, else the only enabled one;
  *     with several candidates and no MX match, the operator picks one (nothing is guessed).
  * Values the operator entered are never replaced. Nothing writes DNS. The result includes the records still to add.
  */
 
 export type ProviderPick =
-  | { status: 'kept' | 'mx_match' | 'only_provider'; id: string; name: string; message: string }
+  | { status: 'kept' | 'mx_match' | 'default' | 'only_provider'; id: string; name: string; message: string }
   | { status: 'choose'; candidates: Array<{ id: string; name: string }>; message: string }
   | { status: 'none'; message: string };
 
@@ -23,13 +23,13 @@ const bare = (h: string) => h.toLowerCase().replace(/\.$/, '');
 const parent = (h: string) => bare(h).split('.').slice(1).join('.');
 
 export async function pickProvider(orgId: string, domain: { name: string; provider_id: string | null }): Promise<ProviderPick> {
-  const providers = await q<{ id: string; name: string; expected_mx: string[] | null }>(
-    `SELECT id, name, expected_mx FROM providers WHERE org_id=$1 AND enabled ORDER BY created_at`, [orgId]);
+  const providers = await q<{ id: string; name: string; expected_mx: string[] | null; is_default: boolean }>(
+    `SELECT id, name, expected_mx, is_default FROM providers WHERE org_id=$1 AND enabled ORDER BY created_at`, [orgId]);
   if (domain.provider_id) {
     const p = await one(`SELECT id, name FROM providers WHERE id=$1`, [domain.provider_id]);
     return { status: 'kept', id: p!.id, name: p!.name, message: 'Chosen when the domain was added' };
   }
-  if (!providers.length) return { status: 'none', message: 'No mail provider is configured yet. Add one under Providers, then assign it here.' };
+  if (!providers.length) return { status: 'none', message: 'No mail server is set up yet. The platform owner adds one under Mail providers.' };
 
   let mx: string[] = [];
   for (const l of connectDeps().lookups()) {
@@ -40,6 +40,8 @@ export async function pickProvider(orgId: string, domain: { name: string; provid
     const near = exact.length ? exact : providers.filter((p) => (p.expected_mx ?? []).some((e) => parent(e) && mx.some((h) => parent(h) === parent(e))));
     if (near.length === 1) return { status: 'mx_match', id: near[0].id, name: near[0].name, message: `The domain's MX (${mx.join(', ')}) already points at ${near[0].name}` };
   }
+  const def = providers.find((p) => p.is_default);
+  if (def) return { status: 'default', id: def.id, name: def.name, message: `${def.name} is the default mail server` };
   if (providers.length === 1) return { status: 'only_provider', id: providers[0].id, name: providers[0].name, message: `${providers[0].name} is the only mail provider configured` };
   return { status: 'choose', candidates: providers.map((p) => ({ id: p.id, name: p.name })), message: 'Several mail providers are configured; pick the one this domain will use' };
 }
@@ -57,7 +59,7 @@ export async function autoSetupDomain(actor: Actor, domainId: string, opts: { ca
   ]);
 
   if (registrar.status === 'found') await q(`UPDATE domains SET registrar=$2 WHERE id=$1 AND registrar IS NULL`, [domainId, registrar.registrar]);
-  if ((provider.status === 'mx_match' || provider.status === 'only_provider')) {
+  if (provider.status === 'mx_match' || provider.status === 'default' || provider.status === 'only_provider') {
     await q(`UPDATE domains d SET provider_id=$2,
                mailbox_capacity = CASE WHEN $3 THEN d.mailbox_capacity ELSE p.max_mailboxes_per_domain END
              FROM providers p WHERE d.id=$1 AND p.id=$2 AND d.provider_id IS NULL`, [domainId, provider.id, !!opts.capacityGiven]);

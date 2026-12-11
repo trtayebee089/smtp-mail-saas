@@ -131,6 +131,18 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-11: Mail servers are platform-only; SMTP settings per mailbox (branch mvp1/nuxt-panel)
+
+Feedback: users connect domains, create mailboxes and copy SMTP settings into Instantly, Smartlead or other tools; they should never see or pick the mail provider.
+
+- **Provider setup is owner-only.** API: create/edit/delete/secret/sync/server-check on `/api/providers` now need `owner` (was `admin`). Panel: the page is "Mail servers" in the sidebar for owners only, and other roles are redirected home. Provider pickers and "All providers" filters are hidden from non-owners.
+- **Default mail server.** Migration `009_default_provider.sql` adds `providers.is_default` (one per organization; existing installs get their oldest enabled provider). New domains go to the provider their MX already points at, else the default, else the only provider; "choose" only appears with several providers and no default. The owner sets it with "Make default" on the Mail servers page (`PATCH /api/providers/:id {isDefault: true}`). Laravel has the same column (`2026_12_11_000006_default_provider`).
+- **Connection settings card** on each mailbox (Mailboxes → open one): email, username, SMTP/IMAP host, port, security, each with Copy, plus "Copy all". Admins can **Reveal** the password: `POST /api/mailboxes/:id/reveal-password`, admin+, 60/hour, audited as `mailbox.reveal_password` without the value, `Cache-Control: no-store`. The bulk export with passwords stays owner-only.
+- **Tests:** new API tests for owner-only providers, the reveal endpoint, and the default rules; 129 pass. `sending.test.ts` (unsubscribe) fails because the repo `.env` sets `PRODUCT_MODE=mailboxes`; it fails the same way without these changes.
+- **Checked in the browser** (Nuxt on 5181 against Fastify): as an admin, no Mail servers item, `/providers` redirects home, settings card and Reveal work; as the owner, Mail servers shows the default.
+- Local dev data added: admin `nuxt-admin@mailinfra.test` (password in `.env.nuxt-check`), domain `nuxt-check.test` and mailbox `anna@nuxt-check.test` in the Postgres dev DB.
+- **Not done:** the old React panel (`apps/web`) still shows providers to admins; it is being replaced by the Nuxt panel. Real multi-customer SaaS (sign-up, a workspace per customer, plans, billing) is a separate piece of work.
+
 ### 2026-12-11: Laravel backend started (branch mvp1/nuxt-panel)
 
 Week 0 and the first part of week 1 of docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md. The Fastify API is still the one in use; Laravel runs beside it.

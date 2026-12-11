@@ -35,7 +35,7 @@ function checkDns() {
         <select v-model="f.status" class="select" @change="f.page = 1">
           <option value="">All statuses</option><option v-for="s in STATUSES" :key="s">{{ s }}</option>
         </select>
-        <select v-model="f.providerId" class="select" @change="f.page = 1">
+        <select v-if="can('owner')" v-model="f.providerId" class="select" @change="f.page = 1">
           <option value="">All providers</option><option v-for="p in providers.data.value ?? []" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
         <span class="spacer" />

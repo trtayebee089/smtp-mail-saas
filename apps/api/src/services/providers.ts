@@ -29,6 +29,8 @@ export const providerSchema = z.object({
   spfInclude: z.string().trim().refine((s) => validateDomain(s).ok, 'Invalid SPF include host').nullable().optional(),
   dkimSelectors: z.array(z.string().trim().regex(/^[a-z0-9._-]{1,63}$/i)).max(10).optional(),
   enabled: z.boolean().optional(),
+  /** The provider new domains use unless their MX already points at another one. One per organization. */
+  isDefault: z.boolean().optional(),
 });
 export type ProviderInput = z.infer<typeof providerSchema>;
 
@@ -83,6 +85,28 @@ export async function listProviders(orgId: string) {
   return rows.map(publicProvider);
 }
 
+/**
+ * Keeps exactly one default provider per organization. `true` moves the default here, `false` clears it here.
+ * A new enabled provider with no explicit choice becomes the default when the organization has none yet.
+ * Returns the provider's new is_default, or undefined when nothing changed.
+ */
+async function applyDefault(orgId: string, id: string, want: boolean | undefined, isNew: boolean): Promise<boolean | undefined> {
+  if (want === undefined) {
+    if (!isNew || await one(`SELECT 1 FROM providers WHERE org_id=$1 AND is_default`, [orgId])) return undefined;
+    if (!(await one(`SELECT 1 FROM providers WHERE id=$1 AND enabled`, [id]))) return undefined;
+    want = true;
+  }
+  if (want) {
+    await withTx(async (c) => {
+      await c.query(`UPDATE providers SET is_default=false WHERE org_id=$1 AND is_default AND id<>$2`, [orgId, id]);
+      await c.query(`UPDATE providers SET is_default=true WHERE id=$1 AND org_id=$2`, [id, orgId]);
+    });
+    return true;
+  }
+  await q(`UPDATE providers SET is_default=false WHERE id=$1 AND org_id=$2`, [id, orgId]);
+  return false;
+}
+
 export async function createProvider(actor: Actor, input: ProviderInput) {
   const cfg = validateKindConfig(input.kind, input.config ?? {});
   const dup = await one(`SELECT id FROM providers WHERE org_id=$1 AND name=$2`, [actor.orgId, input.name]);
@@ -98,6 +122,8 @@ export async function createProvider(actor: Actor, input: ProviderInput) {
       input.spfInclude?.toLowerCase() ?? null, input.dkimSelectors ?? null, input.enabled ?? null],
   );
   await audit(actor, 'provider.create', { type: 'provider', id: row!.id }, { name: input.name, kind: input.kind, config: cfg });
+  const def = await applyDefault(actor.orgId, row!.id, input.isDefault, true);
+  if (def !== undefined) row!.is_default = def;
   return publicProvider(row!);
 }
 
@@ -125,6 +151,8 @@ export async function updateProvider(actor: Actor, id: string, input: Partial<Pr
       input.dkimSelectors ?? null, input.enabled ?? null],
   );
   await audit(actor, 'provider.update', { type: 'provider', id }, { ...input, config: cfg });
+  const def = await applyDefault(actor.orgId, id, input.isDefault, false);
+  if (def !== undefined) row!.is_default = def;
   return publicProvider(row!);
 }
 

@@ -9,7 +9,7 @@ import { NotSupportedError, ProviderError } from '../src/lib/errors.js';
 const baseRow = (over: Partial<ProviderRow>): ProviderRow => ({
   id: 'p1', org_id: 'o1', name: 'x', kind: 'maildoso', config: {}, secret_credential_id: 'cred', smtp_host: 'smtp.mail.example', smtp_port: 587,
   smtp_security: 'starttls', imap_host: null, imap_port: null, connect_timeout_ms: 1000, auth_timeout_ms: 1000, default_daily_limit: 30,
-  domain_daily_limit: null, max_mailboxes_per_domain: 10, expected_mx: [], spf_include: null, dkim_selectors: [], enabled: true, ...over,
+  domain_daily_limit: null, max_mailboxes_per_domain: 10, expected_mx: [], spf_include: null, dkim_selectors: [], enabled: true, is_default: false, ...over,
 });
 
 describe('Maildoso adapter (HTTP contract from the published OpenAPI spec)', () => {

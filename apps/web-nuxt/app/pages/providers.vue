@@ -48,6 +48,7 @@ const serverCheck = (p: any) => run(() => api(`/api/providers/${p.id}/server-che
 function openSecret(p: any) { secret.value = ''; secretFor.value = p; }
 const storeSecret = () => run(() => api(`/api/providers/${secretFor.value.id}/secret`, { method: 'PUT', body: { secret: secret.value } }), 'Secret stored (encrypted)')
   .then((r) => { if (r) { secret.value = ''; secretFor.value = null; list.reload(); } });
+const makeDefault = (p: any) => run(() => api(`/api/providers/${p.id}`, { method: 'PATCH', body: { isDefault: true } }), `${p.name} is now the default for new domains`).then(list.reload);
 const capFor = (id: string) => cap.data.value?.providers.find((x: any) => x.id === id);
 const enabledCaps = (p: any) => Object.entries(p.capabilities).filter(([, v]) => v).map(([k]) => k);
 const kindDescription = computed(() => kinds.data.value?.find((k) => k.kind === form.value?.kind)?.description);
@@ -56,15 +57,15 @@ const kindDescription = computed(() => kinds.data.value?.find((k) => k.kind === 
 <template>
   <div ref="root" class="page stack" style="gap: 18px">
     <div class="row" data-stagger>
-      <div class="muted small">Each provider is an adapter behind one interface. Business logic never calls a provider directly.</div>
+      <div class="muted small">Where mailboxes are created. Only the platform owner sees this page: users add domains and mailboxes, and new domains go to the <b>default</b> server unless their MX already points at another one.</div>
       <span class="spacer" />
-      <button v-if="can('admin')" class="btn primary" @click="form = blank()"><Icon name="plus" />Add provider</button>
+      <button v-if="can('owner')" class="btn primary" @click="form = blank()"><Icon name="plus" />Add provider</button>
     </div>
     <div v-if="list.data.value?.length === 0" class="card" data-stagger><Empty title="No providers configured">Start with a <b>Manual</b> provider for the existing Maildoso mailboxes, then add the Maildoso API once the base URL and token are confirmed.</Empty></div>
     <div class="grid g-2">
       <div v-for="p in list.data.value ?? []" :key="p.id" class="card" data-stagger>
         <div class="card-h">
-          <Icon name="server" /><h3>{{ p.name }}</h3><span class="tag">{{ p.kind }}</span><Pill v-if="!p.enabled" value="disabled" />
+          <Icon name="server" /><h3>{{ p.name }}</h3><span class="tag">{{ p.kind }}</span><Pill v-if="p.is_default" value="ok" label="default" /><Pill v-if="!p.enabled" value="disabled" />
           <span class="spacer" />
           <Pill v-if="p.last_health_at" :value="p.last_health_ok ? 'ok' : 'failed'" :label="p.last_health_ok ? 'healthy' : 'unhealthy'" />
         </div>
@@ -81,12 +82,13 @@ const kindDescription = computed(() => kinds.data.value?.find((k) => k.kind === 
           <Notice v-if="p.create_blocked_reason" :tone="p.kind === 'manual' ? 'plain' : 'warn'"><b>Provisioning:</b> {{ p.create_blocked_reason }}</Notice>
           <Notice v-else tone="info">Provisioning through this provider is enabled.</Notice>
           <div v-if="p.last_health_message" class="muted small">Last health check {{ fmtAgo(p.last_health_at) }}: {{ p.last_health_message }}</div>
-          <ProvidersServerCheck v-if="p.kind === 'dovecot_sql'" :p="p" :can-run="can('admin')" :busy="busy" @run="serverCheck(p)" />
+          <ProvidersServerCheck v-if="p.kind === 'dovecot_sql'" :p="p" :can-run="can('owner')" :busy="busy" @run="serverCheck(p)" />
           <div class="row wrap">
             <button v-if="can('operator')" class="btn sm" :disabled="busy" @click="health(p)"><Icon name="zap" />Health check</button>
-            <button v-if="can('admin')" class="btn sm" @click="form = toForm(p)">Edit</button>
-            <button v-if="can('admin') && p.kind !== 'manual'" class="btn sm" @click="openSecret(p)"><Icon name="key" />{{ p.has_secret ? 'Rotate secret' : 'Set secret' }}</button>
-            <button v-if="can('admin') && p.capabilities.listMailboxes" class="btn sm" :disabled="busy || !p.has_secret" :title="p.has_secret ? undefined : 'Set the API token first'" @click="syncFor = p"><Icon name="download" />Import inventory…</button>
+            <button v-if="can('owner') && !p.is_default && p.enabled" class="btn sm" :disabled="busy" @click="makeDefault(p)"><Icon name="flag" />Make default</button>
+            <button v-if="can('owner')" class="btn sm" @click="form = toForm(p)">Edit</button>
+            <button v-if="can('owner') && p.kind !== 'manual'" class="btn sm" @click="openSecret(p)"><Icon name="key" />{{ p.has_secret ? 'Rotate secret' : 'Set secret' }}</button>
+            <button v-if="can('owner') && p.capabilities.listMailboxes" class="btn sm" :disabled="busy || !p.has_secret" :title="p.has_secret ? undefined : 'Set the API token first'" @click="syncFor = p"><Icon name="download" />Import inventory…</button>
           </div>
         </div>
       </div>

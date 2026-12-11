@@ -80,13 +80,13 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/provider-kinds', viewer, async () => PROVIDER_KINDS);
   app.get('/api/providers', viewer, async (req) => providers.listProviders(actor(req).orgId));
   app.get('/api/providers/:id', viewer, async (req) => providers.getProvider(actor(req).orgId, idParam.parse(req.params).id));
-  app.post('/api/providers', admin, async (req) => providers.createProvider(actor(req), providers.providerSchema.parse(req.body)));
-  app.patch('/api/providers/:id', admin, async (req) => providers.updateProvider(actor(req), idParam.parse(req.params).id, providers.providerSchema.partial().parse(req.body)));
-  app.delete('/api/providers/:id', admin, async (req) => { await providers.deleteProvider(actor(req), idParam.parse(req.params).id); return { ok: true }; });
-  app.put('/api/providers/:id/secret', admin, async (req) =>
+  app.post('/api/providers', owner, async (req) => providers.createProvider(actor(req), providers.providerSchema.parse(req.body)));
+  app.patch('/api/providers/:id', owner, async (req) => providers.updateProvider(actor(req), idParam.parse(req.params).id, providers.providerSchema.partial().parse(req.body)));
+  app.delete('/api/providers/:id', owner, async (req) => { await providers.deleteProvider(actor(req), idParam.parse(req.params).id); return { ok: true }; });
+  app.put('/api/providers/:id/secret', owner, async (req) =>
     providers.setProviderSecret(actor(req), idParam.parse(req.params).id, z.object({ secret: z.string().min(1).max(4000) }).parse(req.body).secret));
   app.post('/api/providers/:id/health', operator, async (req) => providers.providerHealth(actor(req), idParam.parse(req.params).id));
-  app.post('/api/providers/:id/sync', admin, async (req) =>
+  app.post('/api/providers/:id/sync', owner, async (req) =>
     providers.syncFromProvider(actor(req), idParam.parse(req.params).id, z.object({ verify: z.boolean().default(false), dryRun: z.boolean().default(false), includeNotActive: z.boolean().default(false) }).parse(req.body ?? {})));
 
   // ---------- Domains ----------
@@ -184,6 +184,10 @@ export async function registerRoutes(app: FastifyInstance) {
     await mailboxes.setMailboxPassword(actor(req), idParam.parse(req.params).id, z.object({ password: z.string().min(8).max(500) }).parse(req.body).password);
     return { ok: true };
   });
+  // SMTP/IMAP settings for pasting into Instantly, Smartlead or any other tool. The password is decrypted for this response
+  // only, never cached or logged; each reveal is audited and rate-limited.
+  app.post('/api/mailboxes/:id/reveal-password', { preHandler: requireRole('admin'), config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req) =>
+    mailboxes.revealMailboxPassword(actor(req), idParam.parse(req.params).id));
   app.post('/api/mailboxes/:id/test', operator, async (req) => mailboxes.testMailbox(actor(req), idParam.parse(req.params).id));
   app.post('/api/mailboxes/:id/test-send', admin, async (req) =>
     mailboxes.testMailbox(actor(req), idParam.parse(req.params).id, { sendTo: z.object({ recipient: z.string().email() }).parse(req.body).recipient }));

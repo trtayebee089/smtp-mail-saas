@@ -3,7 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { closePool } from '../src/db/pool.js';
 import { closeQueues } from '../src/queue/queues.js';
-import { makeUser, resetDb } from './helpers.js';
+import { one } from '../src/db/pool.js';
+import { storeSecret } from '../src/lib/vault.js';
+import { getPool, makeUser, resetDb } from './helpers.js';
 
 let app: FastifyInstance;
 let orgId: string;
@@ -21,6 +23,7 @@ beforeAll(async () => {
   orgId = await resetDb();
   await makeUser(orgId, 'owner');
   await makeUser(orgId, 'viewer');
+  await makeUser(orgId, 'admin');
   app = await buildApp({ logger: false });
 });
 afterAll(async () => { await app.close(); await closeQueues(); await closePool(); });
@@ -81,6 +84,41 @@ describe('HTTP API security', () => {
     const logs = await app.inject({ method: 'GET', url: '/api/audit-logs', headers: h });
     expect(logs.body).not.toContain('pat_super_secret_value');
     expect(logs.json().items.map((i: any) => i.action)).toContain('provider.secret_set');
+  });
+
+  it('lets only the owner set up mail providers', async () => {
+    const adm = await login('admin@example.com', 'correct-horse-battery');
+    const h = { cookie: adm.cookie, 'x-csrf-token': adm.csrf };
+    const r = await app.inject({ method: 'POST', url: '/api/providers', headers: h, payload: { name: 'Sneaky', kind: 'manual' } });
+    expect(r.statusCode).toBe(403);
+    const list = await app.inject({ method: 'GET', url: '/api/providers', headers: h });
+    expect(list.statusCode).toBe(200);
+    const id = list.json()[0].id;
+    expect((await app.inject({ method: 'PATCH', url: `/api/providers/${id}`, headers: h, payload: { isDefault: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PUT', url: `/api/providers/${id}/secret`, headers: h, payload: { secret: 'another_secret_value' } })).statusCode).toBe(403);
+  });
+
+  it('reveals one mailbox password to admins only, audited without the value', async () => {
+    const own = await login('owner@example.com', 'correct-horse-battery');
+    const oh = { cookie: own.cookie, 'x-csrf-token': own.csrf };
+    const p = await app.inject({ method: 'POST', url: '/api/providers', headers: oh, payload: { name: 'Manual reveal', kind: 'manual' } });
+    const d = await one<{ id: string }>(`INSERT INTO domains (org_id, name) VALUES ($1, 'reveal.example') RETURNING id`, [orgId]);
+    const cred = await storeSecret(getPool(), orgId, 'smtp_password', 'S3cret-mailbox-pass');
+    const m = await one<{ id: string }>(`INSERT INTO mailboxes (org_id, domain_id, provider_id, email, local_part, status, smtp_host, smtp_port, smtp_security, smtp_username, credential_id)
+      VALUES ($1,$2,$3,'anna@reveal.example','anna','active','smtp.reveal.example',587,'starttls','anna@reveal.example',$4) RETURNING id`, [orgId, d!.id, p.json().id, cred]);
+    const url = `/api/mailboxes/${m!.id}/reveal-password`;
+
+    const v = await login('viewer@example.com', 'correct-horse-battery');
+    expect((await app.inject({ method: 'POST', url, headers: { cookie: v.cookie, 'x-csrf-token': v.csrf } })).statusCode).toBe(403);
+    const adm = await login('admin@example.com', 'correct-horse-battery');
+    expect((await app.inject({ method: 'POST', url, headers: { cookie: adm.cookie } })).statusCode).toBe(403);
+    const r = await app.inject({ method: 'POST', url, headers: { cookie: adm.cookie, 'x-csrf-token': adm.csrf } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ password: 'S3cret-mailbox-pass' });
+    expect(r.headers['cache-control']).toContain('no-store');
+    const logs = await app.inject({ method: 'GET', url: '/api/audit-logs', headers: oh });
+    expect(logs.json().items.map((i: any) => i.action)).toContain('mailbox.reveal_password');
+    expect(logs.body).not.toContain('S3cret-mailbox-pass');
   });
 
   it('exposes health checks', async () => {

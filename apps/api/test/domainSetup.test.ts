@@ -7,7 +7,7 @@ import { _setNsLookup } from '../src/services/dnsAutomation.js';
 import { _setDomainConnectDeps } from '../src/services/domainConnect.js';
 import { autoSetupDomain } from '../src/services/domainSetup.js';
 import { createDomain, importDomainsCsv } from '../src/services/domains.js';
-import { createProvider } from '../src/services/providers.js';
+import { createProvider, updateProvider } from '../src/services/providers.js';
 import { actorFor, fakeDns, resetDb } from './helpers.js';
 
 afterAll(async () => { await closeQueues(); await closePool(); });
@@ -100,6 +100,14 @@ describe('automatic setup when a domain is added', () => {
     expect(r1.provider).toMatchObject({ status: 'kept', id: maildoso.id });
     expect(await one(`SELECT registrar, provider_id, mailbox_capacity FROM domains WHERE id=$1`, [typed.id])).toEqual({ registrar: 'Dynadot', provider_id: maildoso.id, mailbox_capacity: 3 });
 
+    // The first provider became the default, so a new domain with unrelated MX goes there without asking.
+    expect(maildoso.is_default).toBe(true);
+    const viaDefault = await createDomain(a, { name: 'default.example' });
+    expect((await autoSetupDomain(a, viaDefault.id)).provider).toMatchObject({ status: 'default', id: maildoso.id });
+    expect((await one(`SELECT provider_id FROM domains WHERE id=$1`, [viaDefault.id]))!.provider_id).toBe(maildoso.id);
+
+    // With no default it asks rather than guessing.
+    await updateProvider(a, maildoso.id, { isDefault: false });
     const fresh = await createDomain(a, { name: 'new.example' });
     const r2 = await autoSetupDomain(a, fresh.id);
     expect(r2.provider.status).toBe('choose');
@@ -108,18 +116,30 @@ describe('automatic setup when a domain is added', () => {
     expect(r2.dnsHost).toMatchObject({ detected: 'GoDaddy' });
   });
 
-  it('uses the only provider when there is one, and reports a failed lookup without failing the setup', async () => {
+  it('uses the default provider, and reports a failed lookup without failing the setup', async () => {
     const a = actorFor(orgId);
     const only = await createProvider(a, { name: 'Solo', kind: 'manual', config: {}, expectedMx: ['mx.solo.example'], maxMailboxesPerDomain: 7 });
     _setNsLookup({ ns: async () => { throw new Error('SERVFAIL'); }, txt: async () => [] });
     _setDomainConnectDeps({ fetch: (async () => { throw new Error('network down'); }) as unknown as typeof fetch, lookups: () => [fakeDns({})] });
     const d = await createDomain(a, { name: 'solo.example' });
     const r = await autoSetupDomain(a, d.id);
-    expect(r.provider).toMatchObject({ status: 'only_provider', id: only.id });
+    expect(r.provider).toMatchObject({ status: 'default', id: only.id });
     expect(r.registrar.status).toBe('error');
     expect(await one(`SELECT provider_id, mailbox_capacity, registrar FROM domains WHERE id=$1`, [d.id])).toEqual({ provider_id: only.id, mailbox_capacity: 7, registrar: null });
     const logs = await q(`SELECT action FROM audit_logs WHERE action='domain.auto_setup'`);
     expect(logs).toHaveLength(1);
+  });
+
+  it('keeps exactly one default provider per organization', async () => {
+    const a = actorFor(orgId);
+    const one1 = await createProvider(a, { name: 'First', kind: 'manual', config: {} });
+    const two = await createProvider(a, { name: 'Second', kind: 'manual', config: {} });
+    expect([one1.is_default, two.is_default]).toEqual([true, false]);
+    expect((await updateProvider(a, two.id, { isDefault: true })).is_default).toBe(true);
+    expect(await q(`SELECT name FROM providers WHERE org_id=$1 AND is_default`, [orgId])).toEqual([{ name: 'Second' }]);
+    const three = await createProvider(a, { name: 'Third', kind: 'manual', config: {}, isDefault: true });
+    expect(three.is_default).toBe(true);
+    expect(await q(`SELECT name FROM providers WHERE org_id=$1 AND is_default`, [orgId])).toEqual([{ name: 'Third' }]);
   });
 
   it('imported domains keep their CSV values', async () => {

@@ -1,16 +1,19 @@
 <script setup lang="ts">
-const { me, mailboxMode } = useAuth();
+const { me, mailboxMode, can } = useAuth();
 const meState = useMe();
 const route = useRoute();
 const navRef = ref<HTMLElement | null>(null);
 const indRef = ref<HTMLDivElement | null>(null);
-const nav = computed(() => (mailboxMode.value ? NAV_MAILBOXES : NAV));
+const nav = computed(() => (mailboxMode.value ? NAV_MAILBOXES : NAV).filter((n) => !('min' in n) || !n.min || can(n.min)));
+/** Pages above the user's role (for example the platform's mail servers) redirect home. */
+const restricted = (path: string) => [...NAV, ...NAV_MAILBOXES].find((n): n is NavLinkItem => 'to' in n && n.to !== '/' && path.startsWith(n.to) && !!n.min);
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to));
 const current = computed(() => nav.value.find((n): n is NavLinkItem => 'to' in n && isActive(n.to)));
 const theme = ref(typeof document !== 'undefined' ? document.documentElement.dataset.theme ?? 'dark' : 'dark');
 
 // Mailbox mode has no sending, pilot, go-live, suppression or reputation pages.
 watchEffect(() => { if (mailboxMode.value && FULL_ONLY_ROUTES.includes(route.path)) navigateTo('/', { replace: true }); });
+watchEffect(() => { const r = restricted(route.path); if (meState.value && r?.min && !can(r.min)) navigateTo('/', { replace: true }); });
 
 // Sliding active indicator in the sidebar.
 watchMounted(() => route.path, () => {

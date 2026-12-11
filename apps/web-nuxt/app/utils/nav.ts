@@ -1,6 +1,7 @@
 import type { IconName } from './icons';
 
-export type NavItem = { section: string } | { to: string; label: string; icon: IconName; title: string; crumb: string };
+/** `min`: lowest role that sees the item (the page also redirects others away). */
+export type NavItem = { section: string } | { to: string; label: string; icon: IconName; title: string; crumb: string; min?: 'operator' | 'admin' | 'owner' };
 export type NavLinkItem = Extract<NavItem, { to: string }>;
 
 export const NAV: NavItem[] = [
@@ -12,7 +13,7 @@ export const NAV: NavItem[] = [
   { to: '/dns', label: 'DNS', icon: 'dns', title: 'DNS', crumb: 'Automatic provider detection, Domain Connect and record management' },
   { to: '/mailboxes', label: 'Mailboxes', icon: 'mail', title: 'Mailboxes', crumb: 'Inventory, health and SMTP tests' },
   { to: '/provisioning', label: 'Provisioning', icon: 'rocket', title: 'Provisioning', crumb: 'Queue-based mailbox creation and verification' },
-  { to: '/providers', label: 'Providers & SMTP', icon: 'server', title: 'Providers & SMTP', crumb: 'Provider adapters, SMTP defaults and limits' },
+  { to: '/providers', label: 'Providers & SMTP', icon: 'server', title: 'Providers & SMTP', crumb: 'Platform owner only: provider adapters, SMTP defaults and limits', min: 'owner' },
   { to: '/reputation', label: 'Reputation', icon: 'shield', title: 'Reputation', crumb: 'Blocklists, PTR and listing events' },
   { section: 'Sending' },
   { to: '/campaigns', label: 'Campaigns', icon: 'play', title: 'Campaigns', crumb: 'Permission-based sending with enforced limits' },
@@ -33,7 +34,7 @@ export const NAV_MAILBOXES: NavItem[] = [
   { to: '/provisioning', label: 'Create mailboxes', icon: 'rocket', title: 'Create mailboxes', crumb: 'Step 3: create as many mailboxes as you need' },
   { to: '/mailboxes', label: 'Mailboxes', icon: 'mail', title: 'Mailboxes', crumb: 'Step 4: check them and send them to Instantly or Smartlead' },
   { section: 'Admin' },
-  { to: '/providers', label: 'Mail providers', icon: 'server', title: 'Mail providers', crumb: 'Where mailboxes are created: our own mail server or Maildoso' },
+  { to: '/providers', label: 'Mail servers', icon: 'server', title: 'Mail servers', crumb: 'Platform owner only: where mailboxes are created', min: 'owner' },
   { to: '/activity', label: 'Activity log', icon: 'list', title: 'Activity log', crumb: 'Who did what, and when' },
   { to: '/settings', label: 'Settings', icon: 'gear', title: 'Settings', crumb: 'Team, connected tools and system settings' },
 ];

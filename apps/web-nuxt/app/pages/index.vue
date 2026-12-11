@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { mailboxMode: simple } = useAuth();
+const { mailboxMode: simple, can } = useAuth();
 const root = ref<HTMLDivElement | null>(null);
 const RANGES = [{ k: '24h', d: 1 }, { k: '7d', d: 7 }, { k: '30d', d: 30 }, { k: '90d', d: 90 }];
 const range = ref('30d');
@@ -35,7 +35,7 @@ const STATUSES = ['pending', 'provisioning', 'active', 'testing', 'warning', 'fa
         <option value="">All domains</option>
         <option v-for="d in domains.data.value?.items ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
       </select>
-      <select v-model="providerId" class="select">
+      <select v-if="can('owner')" v-model="providerId" class="select">
         <option value="">All providers</option>
         <option v-for="p in providers.data.value ?? []" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>

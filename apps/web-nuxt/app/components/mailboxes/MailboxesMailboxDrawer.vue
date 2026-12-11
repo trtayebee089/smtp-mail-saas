@@ -26,7 +26,7 @@ const retry = () => run(() => api(`/api/mailboxes/${props.id}/retry`, { method: 
 const pause = () => run(() => api('/api/mailboxes/bulk', { method: 'POST', body: { ids: [props.id], action: 'pause', reason: 'Paused from detail view' } }), 'Paused').then(after);
 const resume = () => run(() => api('/api/mailboxes/bulk', { method: 'POST', body: { ids: [props.id], action: 'resume' } }), 'Resumed').then(after);
 function disable() {
-  if (!confirm('Disable this mailbox? Nothing is deleted at the provider.')) return;
+  if (!confirm('Disable this mailbox? Nothing is deleted on the mail server.')) return;
   run(() => api('/api/mailboxes/bulk', { method: 'POST', body: { ids: [props.id], action: 'disable' } }), 'Disabled').then(after);
 }
 const replacePw = () => run(() => api(`/api/mailboxes/${props.id}/password`, { method: 'PUT', body: { password: pw.value } }), 'Credential replaced. Run a test.').then(() => { pw.value = ''; after(); });
@@ -51,14 +51,13 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
 
       <div v-if="tab === 'overview'" class="stack">
         <Notice v-if="m.last_error" tone="bad">{{ m.last_error }}</Notice>
+        <MailboxesConnectionSettings :m="m" />
         <dl class="kv">
           <dt>Domain</dt><dd>{{ m.domain_name }}</dd>
-          <dt>Provider</dt><dd>{{ m.provider_name }} <span class="tag">{{ m.provider_kind }}</span></dd>
-          <dt>Provider mailbox ID</dt><dd class="mono">{{ m.external_id ?? '—' }}</dd>
-          <dt>SMTP</dt><dd class="mono">{{ m.smtp_host }}:{{ m.smtp_port }} · {{ m.smtp_security }}</dd>
-          <dt>SMTP username</dt><dd class="mono">{{ m.smtp_username }}</dd>
-          <dt>Credential</dt><dd><span v-if="m.has_credential" class="row"><Icon name="key" :size="14" />Stored encrypted (write-only)</span><span v-else style="color: var(--bad)">missing</span></dd>
-          <dt>IMAP</dt><dd class="mono">{{ m.imap_host ? `${m.imap_host}:${m.imap_port}` : '—' }}</dd>
+          <template v-if="can('owner')">
+            <dt>Mail server</dt><dd>{{ m.provider_name }} <span class="tag">{{ m.provider_kind }}</span></dd>
+            <dt>Server mailbox ID</dt><dd class="mono">{{ m.external_id ?? '—' }}</dd>
+          </template>
           <dt>Daily limit / used today</dt><dd>{{ m.daily_limit }} / {{ m.sent_today }}</dd>
           <dt>Last successful test</dt><dd>{{ fmtDate(m.last_success_test_at) }}</dd>
           <dt>Created</dt><dd>{{ fmtDate(m.created_at) }}</dd>
@@ -74,7 +73,7 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
           <div class="section-title">Rotate credential</div>
           <div class="row"><input v-model="pw" class="input" type="password" autocomplete="new-password" placeholder="New SMTP password" style="flex: 1">
             <button class="btn sm" :disabled="!pw || busy" @click="replacePw">Replace</button></div>
-          <div class="muted small">Change the password at the provider first, then store it here. The old ciphertext is overwritten.</div>
+          <div class="muted small">Change the password on the mail server first, then store it here. The old ciphertext is overwritten.</div>
           <div class="section-title">Safe test email</div>
           <div v-if="recipients.data.value?.length" class="row">
             <select v-model="rcpt" class="select" style="flex: 1"><option value="">Authorized test recipient…</option><option v-for="r in recipients.data.value" :key="r">{{ r }}</option></select>

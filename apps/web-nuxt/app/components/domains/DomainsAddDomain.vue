@@ -16,6 +16,7 @@ const LINK_TEXT: Record<string, string> = {
 };
 
 defineProps<{ open: boolean; providers: any[] }>();
+const { can } = useAuth();
 const emit = defineEmits<{ close: []; done: [] }>();
 const blank = () => ({ name: '', providerId: '', mailboxCapacity: '', notes: '' });
 const v = reactive(blank());
@@ -67,8 +68,9 @@ const dnsDetail = computed(() => s.value?.connect?.detected?.error ?? (s.value?.
       <div class="setup-grid">
         <DomainsSetupRow icon="dns" label="DNS host" :ok="!!s.connect?.detected?.kind && !s.connect?.detected?.error" :value="s.dnsHost?.detected ?? 'Not detected'" :detail="dnsDetail" />
         <DomainsSetupRow icon="globe" label="Registrar" :ok="s.registrar.status === 'found' || s.registrar.status === 'kept'" :value="s.registrar.value ?? 'Unknown'" :detail="registrarDetail" />
-        <DomainsSetupRow icon="server" label="Mail provider" :ok="!!s.provider.id" :value="s.provider.name ?? (s.provider.status === 'choose' ? 'Choose one' : 'None yet')" :detail="s.provider.message">
-          <div v-if="s.provider.status === 'choose'" class="row wrap" style="margin-top: 6px">
+        <DomainsSetupRow icon="server" label="Mail server" :ok="!!s.provider.id" :value="s.provider.name ?? (s.provider.status === 'choose' && can('owner') ? 'Choose one' : 'Not set up yet')"
+          :detail="s.provider.id || can('owner') ? s.provider.message : 'The platform owner needs to set a default mail server before mailboxes can be created.'">
+          <div v-if="s.provider.status === 'choose' && can('owner')" class="row wrap" style="margin-top: 6px">
             <button v-for="c in s.provider.candidates" :key="c.id" class="btn sm" :disabled="busy" @click="choose(c.id)">{{ c.name }}</button>
           </div>
         </DomainsSetupRow>
@@ -81,21 +83,21 @@ const dnsDetail = computed(() => s.value?.connect?.detected?.error ?? (s.value?.
     <template #footer>
       <button class="btn" :disabled="busy" @click="recheck"><Icon name="refresh" />Check DNS again</button>
       <button class="btn" @click="close">Done</button>
-      <button class="btn primary" :disabled="!s.provider?.id" :title="s.provider?.id ? undefined : 'Choose a mail provider first'" @click="next">Next: create mailboxes →</button>
+      <button class="btn primary" :disabled="!s.provider?.id" :title="s.provider?.id ? undefined : 'No mail server is assigned yet'" @click="next">Next: create mailboxes →</button>
     </template>
   </Modal>
 
   <Modal v-else :open="open" title="Add domain" @close="close">
-    <Field label="Domain name" hint="e.g. example.com. The DNS host, registrar and mail provider are detected automatically.">
+    <Field label="Domain name" hint="e.g. example.com. The DNS host and registrar are detected automatically.">
       <input v-model="v.name" class="input" autofocus placeholder="example.com" @keydown.enter="onEnter">
     </Field>
     <DomainsSetupProgress v-if="busy" />
     <div><button type="button" class="link small" @click="more = !more">{{ more ? 'Hide options' : 'More options' }}</button></div>
     <div v-if="more" class="grid g-2">
-      <Field label="Mail provider" hint="Leave on automatic unless you know better.">
+      <Field v-if="can('owner')" label="Mail server" hint="Leave on automatic (the default server) unless you know better.">
         <select v-model="v.providerId" class="select"><option value="">Automatic</option><option v-for="p in providers" :key="p.id" :value="p.id">{{ p.name }}</option></select>
       </Field>
-      <Field label="Mailbox capacity" hint="Defaults to the provider's per-domain maximum."><input v-model="v.mailboxCapacity" class="input" type="number" min="0"></Field>
+      <Field label="Mailbox capacity" hint="Defaults to the mail server's per-domain maximum."><input v-model="v.mailboxCapacity" class="input" type="number" min="0"></Field>
       <Field label="Notes"><textarea v-model="v.notes" class="textarea" rows="2" style="font-family: inherit" /></Field>
     </div>
     <Notice tone="plain">Adding a domain never changes its DNS. Next you'll see the exact records to add.</Notice>

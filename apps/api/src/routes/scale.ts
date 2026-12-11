@@ -35,7 +35,7 @@ export async function registerScaleRoutes(app: FastifyInstance, opts: { reputati
   });
 
   // ---- Own mail server deployment check (targets come from the saved provider config only) ----
-  app.post('/api/providers/:id/server-check', admin, async (req) => runServerCheck(actor(req), idParam.parse(req.params).id));
+  app.post('/api/providers/:id/server-check', { preHandler: requireRole('owner') }, async (req) => runServerCheck(actor(req), idParam.parse(req.params).id));
 
   // ---- Domain DNS automation ----
   app.post('/api/domains/:id/dns-link', admin, async (req) => {
