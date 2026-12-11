@@ -84,6 +84,7 @@ apps/api/src
 apps/api/test    vitest suites (unit, API, sending, pilot, scale, golive, connect, mta, adapters)
 apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css), still the one the API serves
 apps/web-nuxt     Nuxt 4 port of the panel (branch mvp1/nuxt-panel), same API; own install, not a workspace
+apps/api-laravel  Laravel 13 + MySQL port of apps/api (in progress; runs in Docker, profile "laravel")
 infra/mailserver Postfix/Dovecot/OpenDKIM container
 deploy/          production compose, Caddyfile, .env.production.example, install.sh, backup.sh
 docs/            plan, milestone status, deploy guides
@@ -129,6 +130,23 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-11: Laravel backend started (branch mvp1/nuxt-panel)
+
+Week 0 and the first part of week 1 of docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md. The Fastify API is still the one in use; Laravel runs beside it.
+
+- **Laravel 13 in `apps/api-laravel`, run in Docker** (PHP 8.3 image `infra/laravel/Dockerfile.dev`). Laravel 13 needs PHP 8.3 and the local XAMPP PHP is 8.2; Laravel 12 would run on 8.2 but its security support ends Feb 2027. Production will be Docker anyway (plan decision D2).
+- **MySQL 8.4** added to `docker-compose.yml` under the `laravel` profile (port 33069), with `mailinfra_test` for tests. Plain `docker compose up` is unchanged.
+- **Schema:** all 34 tables ported as 5 Laravel migrations (the plan said 51; corrected). UUIDs default in the DB, DATETIME(6) in UTC, JSON for jsonb/arrays, enums as VARCHAR. The partial unique "one live provisioning job per mailbox" is a virtual generated column with a unique key (a stored one is not allowed with the cascading FK). Checked by hand: cascade, CHECKs, case-insensitive emails.
+- **Ported:** `/health/live|ready`, `/api/auth/login|logout|me`, `/api/users`, `/api/api-tokens`, `/api/system`. Same paths, JSON, error shape `{error, message, details}`, cookie `mi_session`, `X-CSRF-Token`, roles, rate limits. Everything else answers 404 until ported.
+- **Vault** (`App\Support\Vault`) is AES-256-GCM compatible with Node: a test decrypts rows written by `apps/api/src/lib/vault.ts` (fixture `tests/fixtures/node-vault.json`, throwaway keys).
+- **Passwords:** new hashes are Argon2id. Old scrypt hashes are refused (plan D6): reset with `php artisan admin:create --email ...` at cutover. API tokens (SHA-256) stay valid.
+- **Tests:** `npm run test:laravel`: 16 passing (vault + auth/CSRF/roles/users/tokens) against MySQL.
+- **First time on a device:** `docker compose -p mailinfra --profile laravel run --rm api-laravel composer setup` (installs vendor/, creates apps/api-laravel/.env from .env.example, generates APP_KEY, migrates).
+- **Run:** `npm run dev:api-laravel` (API on http://localhost:4200, migrate with `docker compose -p mailinfra --profile laravel exec api-laravel php artisan migrate`), then `npm run dev:web-nuxt-laravel` (panel on http://localhost:5182, proxied to Laravel). Only one Nuxt dev server can run at a time.
+- **Checked in the browser:** sign in, reload, Settings (system, users, tokens) and creating an API token through the Nuxt panel against Laravel.
+- Local test owner `nuxt-check@mailinfra.test` also exists in the MySQL dev DB (same password as in `.env.nuxt-check`); one local test token "laravel-check" was created there.
+- **Next (week 1–2):** providers + vault-backed secrets, domains and DNS health, then the rest of section 5.
 
 ### 2026-12-11: Nuxt panel, wave 1 (branch mvp1/nuxt-panel)
 

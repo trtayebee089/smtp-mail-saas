@@ -1,0 +1,11 @@
+# Dev image for apps/api-laravel: PHP 8.3 CLI + Composer + the extensions the API needs.
+# Laravel 13 needs PHP >= 8.3. Production image comes later (FrankenPHP or php-fpm, see the migration plan).
+FROM php:8.3-cli-alpine
+
+RUN apk add --no-cache libzip-dev icu-dev linux-headers $PHPIZE_DEPS \
+ && docker-php-ext-install pdo_mysql bcmath pcntl sockets zip intl \
+ && apk del $PHPIZE_DEPS linux-headers
+
+COPY --from=composer:2.8 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /app

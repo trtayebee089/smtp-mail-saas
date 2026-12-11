@@ -10,9 +10,9 @@ This plan describes how to move MailInfra to a Laravel API, a Nuxt frontend and 
 
 | | Today | After |
 |---|---|---|
-| API | Fastify 5 + TypeScript, `apps/api` (~8,500 lines, 128 routes) | Laravel 12 (PHP 8.3+), `apps/api-laravel` |
+| API | Fastify 5 + TypeScript, `apps/api` (~8,500 lines, 128 routes) | Laravel 13 (PHP 8.3+), `apps/api-laravel` |
 | Frontend | React 18 + Vite SPA, `apps/web` (~3,300 lines, 15 pages) | Nuxt in SPA mode (`ssr: false`), `apps/web-nuxt` |
-| Database | PostgreSQL 16, raw SQL, 8 migrations, 51 tables | MySQL 8.0+ (InnoDB, `utf8mb4`), Laravel migrations |
+| Database | PostgreSQL 16, raw SQL, 8 migrations, 34 tables | MySQL 8.0+ (InnoDB, `utf8mb4`), Laravel migrations |
 | Queue | BullMQ on Redis, 6 schedulers | Laravel Queues on Redis + Horizon + Scheduler |
 | Mail server | Postfix + Dovecot + OpenDKIM, user tables in Postgres | Same software, user tables in MySQL |
 | Tests | 131 vitest tests | Pest (PHP) |
@@ -45,7 +45,7 @@ This is longer than my first rough estimate in chat (3–6 weeks). A closer look
 
 ```
 apps/
-  api-laravel/          Laravel 12
+  api-laravel/          Laravel 13
     app/Http/Controllers/   one controller per route group (/api/domains, /api/mailboxes, …)
     app/Services/           ports of apps/api/src/services/*.ts
     app/Providers/Mail/     Maildoso, Manual, DovecotSql provider adapters (interface + registry)
@@ -256,7 +256,7 @@ This step is independent. Laravel can write to a Postgres mail database through 
 | Week | Work |
 |---|---|
 | 0 | Decisions D1–D6. Laravel and Nuxt skeletons. MySQL in `docker-compose.yml`. CI. |
-| 1 | MySQL migrations for all 51 tables, enums, models. Config, vault, auth, audit. |
+| 1 | MySQL migrations for all 34 tables, enums, models. Config, vault, auth, audit. |
 | 2 | Providers (Maildoso, Manual, DovecotSql). Domains and DNS health. |
 | 3 | Domain setup, DNS provider adapters, DKIM. Wave-1 Nuxt pages start (in parallel, against the current API). |
 | 4 | Mailboxes and provisioning jobs. SMTP/IMAP tests. |

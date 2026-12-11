@@ -1,5 +1,8 @@
 // Admin panel (Nuxt port of apps/web). Internal panel behind an IP allowlist, so it is a client-only SPA:
-// `nuxt generate` writes static files to .output/public, and the API stays the same Fastify service.
+// `nuxt generate` writes static files to .output/public.
+// Dev API target: the Fastify API on 4100 by default; `npm run dev:laravel` points it at the Laravel API (4200).
+const apiTarget = process.env.API_TARGET || 'http://127.0.0.1:4100';
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   ssr: false,
@@ -22,8 +25,8 @@ export default defineNuxtConfig({
   // Dev only: same proxy as the React panel's Vite config, so cookies stay same-origin.
   nitro: {
     devProxy: {
-      '/api': { target: 'http://127.0.0.1:4100/api', changeOrigin: true },
-      '/health': { target: 'http://127.0.0.1:4100/health', changeOrigin: true },
+      '/api': { target: `${apiTarget}/api`, changeOrigin: true },
+      '/health': { target: `${apiTarget}/health`, changeOrigin: true },
     },
   },
   typescript: { strict: true },

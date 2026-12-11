@@ -34,6 +34,17 @@
         "dev"
       ],
       "port": 5181
+    },
+    {
+      "name": "web-nuxt-laravel",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "apps/web-nuxt",
+        "run",
+        "dev:laravel"
+      ],
+      "port": 5182
     }
   ]
 }

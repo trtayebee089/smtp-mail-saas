@@ -14,6 +14,9 @@
     "dev:worker": "npm run worker -w apps/api",
     "dev:web": "npm run dev -w apps/web",
     "dev:web-nuxt": "npm --prefix apps/web-nuxt run dev",
+    "dev:web-nuxt-laravel": "npm --prefix apps/web-nuxt run dev:laravel",
+    "dev:api-laravel": "docker compose -p mailinfra --profile laravel up -d --build api-laravel",
+    "test:laravel": "docker compose -p mailinfra --profile laravel run --rm api-laravel php artisan test",
     "build": "npm run build -w apps/api && npm run build -w apps/web",
     "test": "npm test -w apps/api",
     "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web"

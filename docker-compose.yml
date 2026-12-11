@@ -67,7 +67,53 @@ services:
       greenmail:
         condition: service_started
 
+  # ---- Laravel + MySQL port (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md). Started only with the "laravel" profile:
+  #      docker compose -p mailinfra --profile laravel up -d --build
+  mysql:
+    profiles: ["laravel"]
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: mailinfra
+      MYSQL_USER: mailinfra
+      MYSQL_PASSWORD: mailinfra_dev
+      MYSQL_ROOT_PASSWORD: mailinfra_root_dev
+    command: ["--default-time-zone=+00:00"]
+    ports:
+      - "127.0.0.1:33069:3306"
+    volumes:
+      - mysqldata:/var/lib/mysql
+      - ./infra/laravel/mysql-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-umailinfra", "-pmailinfra_dev"]
+      interval: 5s
+      retries: 20
+
+  api-laravel:
+    profiles: ["laravel"]
+    build:
+      context: infra/laravel
+      dockerfile: Dockerfile.dev
+    image: mailinfra/php83-dev
+    working_dir: /app
+    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=4200"]
+    # Repo-root .env supplies the mail-infra settings (vault keys, PRODUCT_MODE, ...); these override the rest.
+    env_file: .env
+    environment:
+      DB_HOST: mysql
+      REDIS_URL: redis://redis:6379
+      PHP_CLI_SERVER_WORKERS: "4"
+    ports:
+      - "127.0.0.1:4200:4200"
+    volumes:
+      - ./apps/api-laravel:/app
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
 volumes:
   pgdata:
   redisdata:
   vmail:
+  mysqldata:

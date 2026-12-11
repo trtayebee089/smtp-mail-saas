@@ -1,0 +1,36 @@
+{
+  "note": "Encrypted by apps/api/src/lib/vault.ts with throwaway test keys. Not real secrets.",
+  "keys": "v1:GoTH6mlcdsDR+gbWvVUVZM38+EjpFRP8MQBwa39CO98=,v2:xaECFbJBYOe3N8ccj8t/cM1wGfBLQ/i+Fi2Qo6x25Ps=",
+  "rows": [
+    {
+      "id": "5afb51f8-3822-455c-83b8-49aa09ccf9ec",
+      "org_id": "b65a2b4f-754b-4ccc-865f-8ad26b65efa1",
+      "kind": "smtp_password",
+      "plaintext": "S3cret-pässword with spaces & ümlauts",
+      "key_version": "v1",
+      "iv": "e9T+6y/URe10HyO9",
+      "auth_tag": "iD2Tlh7RjB589YDsZ8AK+g==",
+      "ciphertext": "g/HuF6MVftNdQTSabagYI9qiO6FybLyHJsyJoH7UE0s22fzZwhuJ"
+    },
+    {
+      "id": "78c1ddc8-2e86-4e8b-8d4a-8834035ec3ef",
+      "org_id": "632f5e30-3836-47c2-a652-16b5cd1353ef",
+      "kind": "provider_api_token",
+      "plaintext": "pat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key_version": "v1",
+      "iv": "rP0gEz3eWMULl29D",
+      "auth_tag": "r5r6sx5AVvTUMmuPgxg+2Q==",
+      "ciphertext": "uOI9feTISfBzTFGqG2yHvqWah5p/1Qz3v/x63xKbZRGV1+3n5VWpJv6OqtOrZDunF19bHaoj6i8SnI/mDZNoH/cFnGAJk3YZNoLCj8N3dKsntAMp2Uf2EO8ExGI9Hha6CI/a7TCuZRCwIWCplOSewZ/luRUSNU5V+NMX6ZytMYI+6PyHq3gdtmfBOQZYSbJrjegnUXH7v2B7Gz1qbK8wZbkzU61aCfE9H2kAG8Wk6/EvJv2z9ebM6LuRkn8I23WQyZ8Cep05LfFbhy3I"
+    },
+    {
+      "id": "a1a6503c-4613-4f34-8813-781145033fab",
+      "org_id": "efd47ef1-c938-4985-b7b5-eccdc57e7d51",
+      "kind": "provider_db_url",
+      "plaintext": "postgres://provisioner:p@ss@mail-db:5432/mailserver",
+      "key_version": "v2",
+      "iv": "1AkEwh5Ji0Nu4t5y",
+      "auth_tag": "V/ms+taHHbbFwEJ+jnx5og==",
+      "ciphertext": "zYVb/4HjnNElw7xvPTkgGf4Wj3u3tutA8n29xvjySC1QEl8mD3sfax1md0UgffDXBZus"
+    }
+  ]
+}
