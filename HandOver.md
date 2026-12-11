@@ -129,6 +129,12 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-11: Plan for moving to Laravel + Nuxt + MySQL (proposal only)
+- Added `docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md`: how the Fastify API, React panel and Postgres would move to Laravel, Nuxt and MySQL. It covers type and query mapping, a module-by-module port with estimates, library replacements, the mail server switch, data import and cutover, tests, risks and smaller alternatives.
+- **Estimate:** about 5–6 weeks for mailbox mode, 11–13 weeks for full parity (one developer).
+- **Must not break:** stored credentials (AES-256-GCM vault: don't use Laravel `Crypt`), API token hashes, Dovecot bcrypt hashes. Admin passwords (scrypt) get reset at cutover.
+- **Nothing started.** It needs decisions D1–D6 (section 2) first, and competes with the phase-1 pilot for time.
+
 ### 2026-12-08: Mailbox mode built (branch `mvp1/mailbox-mode`)
 - **`PRODUCT_MODE=mailboxes`** is the phase-1 simple version. It's the default in `.env.example` and `deploy/.env.production.example`; the code default stays `full`, so nothing changes elsewhere.
   - **Panel:** only Dashboard, Domains, DNS setup, Create mailboxes, Mailboxes, Mail providers, Activity log and Settings, with plain step-by-step labels.
