@@ -82,7 +82,8 @@ apps/api/src
   db/migrations  001…007 SQL (applied in order, transactional)
   cli/           create-admin, keys, rotate, mta-check, dkim export, domainconnect-setup
 apps/api/test    vitest suites (unit, API, sending, pilot, scale, golive, connect, mta, adapters)
-apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css)
+apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css), still the one the API serves
+apps/web-nuxt     Nuxt 4 port of the panel (branch mvp1/nuxt-panel), same API; own install, not a workspace
 infra/mailserver Postfix/Dovecot/OpenDKIM container
 deploy/          production compose, Caddyfile, .env.production.example, install.sh, backup.sh
 docs/            plan, milestone status, deploy guides
@@ -128,6 +129,18 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-11: Nuxt panel, wave 1 (branch mvp1/nuxt-panel)
+
+First step of docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md: the panel is ported to Nuxt 4 in `apps/web-nuxt`. The Fastify API is unchanged and the React panel is still what the API serves in production.
+
+- Ported (mailbox mode): Dashboard, Domains, DNS setup (incl. `/dns/connect-return`), Create mailboxes, Mailboxes, Mail providers, Activity log, Settings. Full-mode pages (Go-live, Reputation, Campaigns, Pilot, Suppressions) show a "not ported yet" placeholder and redirect to `/` in mailbox mode.
+- Client-only SPA (`ssr: false`), `nuxt generate` builds static files to `apps/web-nuxt/.output/public`. Same session cookie + in-memory CSRF token as the React panel. GSAP animations kept.
+- **Own install, not an npm workspace.** Nuxt 4.7 needs Vite 8 and vue-router 5; the root workspace hoists Vite 5 (React panel, vitest), which crashed the Nuxt dev server. Install with `npm install --prefix apps/web-nuxt`; it has its own `package-lock.json`.
+- Run: API on 4100 (`npm run dev:api`), then `npm run dev:web-nuxt`, open http://localhost:5181 (`/api` is proxied to 4100). Launch config `web-nuxt` exists.
+- Checked: `npx nuxi typecheck` clean (vue-tsc 3), `nuxi generate` builds (~630 KB), every ported page loads against the real API with no console errors, adding a provider works (CSRF write path).
+- Not done: serving the Nuxt build from the API (app.ts still serves `apps/web/dist`), wave-2 pages, removing the React panel.
+- Local test owner `nuxt-check@mailinfra.test` was created in the dev DB (password in gitignored `.env.nuxt-check`), and a "Manual (Nuxt check)" provider was added there.
 
 ### 2026-12-11: Plan for moving to Laravel + Nuxt + MySQL (proposal only)
 - Added `docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md`: how the Fastify API, React panel and Postgres would move to Laravel, Nuxt and MySQL. It covers type and query mapping, a module-by-module port with estimates, library replacements, the mail server switch, data import and cutover, tests, risks and smaller alternatives.

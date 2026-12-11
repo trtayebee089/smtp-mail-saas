@@ -25,3 +25,7 @@ docs/walkthrough/shots/
 docs/walkthrough/voice/
 docs/walkthrough/frames/
 docs/walkthrough/chrome-profile/
+
+# Nuxt panel build output
+.nuxt/
+.output/

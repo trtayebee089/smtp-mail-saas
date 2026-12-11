@@ -13,6 +13,7 @@
     "dev:api": "npm run dev -w apps/api",
     "dev:worker": "npm run worker -w apps/api",
     "dev:web": "npm run dev -w apps/web",
+    "dev:web-nuxt": "npm --prefix apps/web-nuxt run dev",
     "build": "npm run build -w apps/api && npm run build -w apps/web",
     "test": "npm test -w apps/api",
     "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web"

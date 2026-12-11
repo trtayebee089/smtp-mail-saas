@@ -23,6 +23,17 @@
         "apps/web"
       ],
       "port": 5180
+    },
+    {
+      "name": "web-nuxt",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "apps/web-nuxt",
+        "run",
+        "dev"
+      ],
+      "port": 5181
     }
   ]
 }
