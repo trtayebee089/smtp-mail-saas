@@ -45,6 +45,14 @@ export function validateMailboxAddress(input: string): EmailValidation {
   return { ok: true, email: `${local}@${d.domain}`, localPart: local, domain: d.domain };
 }
 
+/** A DNS name that may hold TXT records, so labels such as `_spf` or `_dmarc` are allowed (not the last two labels). */
+export function isValidDnsName(name: string): boolean {
+  const labels = (name ?? '').trim().toLowerCase().replace(/\.$/, '').split('.');
+  let i = 0;
+  while (i < labels.length - 2 && /^_[a-z0-9-]{1,62}$/.test(labels[i])) i++;
+  return validateDomain(labels.slice(i).join('.')).ok;
+}
+
 export function isValidHostname(host: string): boolean {
   if (!host) return false;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host.split('.').every((o) => Number(o) <= 255);

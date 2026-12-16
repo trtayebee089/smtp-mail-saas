@@ -84,6 +84,7 @@ apps/api/src
 apps/api/test    vitest suites (unit, API, sending, pilot, scale, golive, connect, mta, adapters)
 apps/web/src     React + Vite panel (pages/, ui.tsx, anim.ts with GSAP, styles.css), still the one the API serves
 apps/web-nuxt     Nuxt 4 port of the panel (branch mvp1/nuxt-panel), same API; own install, not a workspace
+infra/mailserver/vps  one-shot VPS setup for the mail host (setup.sh, compose with host networking)
 apps/api-laravel  Laravel 13 + MySQL port of apps/api (in progress; runs in Docker, profile "laravel")
 infra/mailserver Postfix/Dovecot/OpenDKIM container
 deploy/          production compose, Caddyfile, .env.production.example, install.sh, backup.sh
@@ -130,6 +131,18 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-12: Own mail server: several sending IPs, mandatory settings, VPS setup script (branch mvp1/nuxt-panel)
+
+Asked for "IP rotation and the mandatory SMTP settings". Built multi-IP as **one fixed IP per domain**, not rotation: per-message rotation, or moving listed senders to clean IPs, is filter evasion and is against the project rules (MVP1_PLAN "no rotation to get around limits").
+
+- **Mail server** (`infra/mailserver`): `SENDING_IPS="ip1:IP:helo ip2:IP:helo"` creates one Postfix transport per IP (own source address and HELO). `mail_domains.transport` picks a domain's IP; an unknown name defers mail rather than using another IP. `POSTMASTER_ADDRESS` is now **required**: postmaster@/abuse@ of every domain and of the hostname go there, with per-domain overrides in the new `mail_aliases` table. Also: unknown sender domains refused on 25, 2-day bounce lifetime, 10 connections per destination, TLS received headers.
+- **Panel**: migration `010_sending_ip_binding.sql` (`sending_ips.transport/active`, `domains.sending_ip_id`). A domain is bound to the least-loaded active IP when its first mailbox is provisioned, then never moved automatically. Owner-only routes: `GET/POST /api/providers/:id/sending-ips`, `PATCH /api/sending-ips/:id`, `POST /api/domains/:id/sending-ip` (needs a reason, refused while the domain is blocklisted, pushes to the mail server first). Mail servers page has a **Sending IPs** card (add IP, stop new domains, the `SENDING_IPS` line and the SPF record to copy); the domain drawer shows the sending IP with **Move…**. **Run check** covers the PTR of every IP.
+- **Fix:** an SPF include such as `_spf.example.com` was rejected by the provider form (underscore label); now accepted.
+- **VPS kit**: `infra/mailserver/vps/` (`setup.sh`, `docker-compose.yml` with host networking, `env.example`). Syntax-checked only; **not run on a real VPS yet**.
+- **Tests**: new `test/sendingIps.test.ts` (8), adapter transport test, and 2 new end-to-end tests against the real container (domain mail leaves with its bound IP's HELO, an owner move switches it; postmaster@/abuse@ delivered, unknown address refused). 146 of 147 pass; the one failure is the pre-existing `PRODUCT_MODE=mailboxes` unsubscribe test.
+- **Docs**: DEPLOY.md has *Quick start*, *Mandatory settings* and *Several sending IPs*. Existing mail-server databases must rerun the schema and grants, and set `POSTMASTER_ADDRESS`.
+- Dev data: provider "Own mail server (dev container)" with IPs 192.0.2.1/192.0.2.2 (documentation range) and domain `ip-demo.test` in the Postgres dev DB. Docker Desktop must be running for the `mta` tests.
 
 ### 2026-12-11: Mail servers are platform-only; SMTP settings per mailbox (branch mvp1/nuxt-panel)
 

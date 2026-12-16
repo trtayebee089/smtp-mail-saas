@@ -53,6 +53,11 @@ services:
       APPLY_SCHEMA: "true"
       ALLOW_SELF_SIGNED: "true"
       RELAYHOST: "[greenmail]:3025"
+      # postmaster@/abuse@ of every domain go here (relayed to GreenMail in dev).
+      POSTMASTER_ADDRESS: postmaster@platform.mailinfra.test
+      # Two dev "IPs": both bind any address (0.0.0.0 is for dev only) but each has its own HELO name and log tag,
+      # which is what the tests check. Production uses real public IPs with matching PTR records.
+      SENDING_IPS: "ip1:0.0.0.0:out1.mailinfra.test ip2:0.0.0.0:out2.mailinfra.test"
     ports:
       - "127.0.0.1:12525:25"
       - "127.0.0.1:12587:587"

@@ -1,0 +1,7 @@
+# Sender-dependent transport: mail from a domain leaves through that domain's own IP (see SENDING_IPS).
+# Only names of the allowed shape are returned; an undefined name defers the mail instead of using another IP.
+hosts = ${DB_HOST}:${DB_PORT}
+user = ${DB_USER}
+password = ${DB_PASSWORD}
+dbname = ${DB_NAME}
+query = SELECT transport || ':' FROM mail_domains WHERE domain = '%d' AND active AND transport ~ '^[a-z][a-z0-9_-]{0,19}$'

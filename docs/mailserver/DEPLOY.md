@@ -17,6 +17,50 @@ The same image runs locally under the `mta` compose profile and is tested end to
 - Received headers are left intact; nothing hides the sending infrastructure.
 - Per-mailbox and per-domain sending quotas are enforced by the panel. Postfix adds connection rate limits and an AUTH rate limit against password guessing.
 
+## Quick start: one script on a fresh Ubuntu VPS
+
+[`infra/mailserver/vps/setup.sh`](../../infra/mailserver/vps/setup.sh) does sections 2–4 below in one go, with a production [compose file](../../infra/mailserver/vps/docker-compose.yml) that uses host networking:
+
+```bash
+git clone <this repo> /opt/mailinfra && cd /opt/mailinfra
+cp infra/mailserver/vps/env.example infra/mailserver/vps/.env    # MAIL_HOSTNAME, POSTMASTER_ADDRESS, SENDING_IPS
+sudo bash infra/mailserver/vps/setup.sh
+```
+
+It installs Docker, the firewall (22, 25, 587, 993, 80), automatic security updates and certbot; checks the A record, reverse DNS of every IP and outbound port 25; gets the certificate with a renewal hook that restarts the mail server; starts the mailbox database (bound to 127.0.0.1 or a private address only) with generated passwords and least-privilege roles; and starts the mail server. It is safe to run again. It has been syntax-checked but **not yet run on a real VPS**.
+
+## Mandatory settings, and where they are
+
+| Requirement | Where |
+|---|---|
+| `postmaster@` and `abuse@` for every domain and for the server's own hostname (RFC 5321, RFC 2142) | `POSTMASTER_ADDRESS` (required); per-domain overrides in `mail_aliases` |
+| Forward-confirmed reverse DNS for every sending IP, matching the HELO name | Your VPS provider's panel; checked by `setup.sh` and by **Run check** for every IP |
+| TLS: STARTTLS on 25, required on 587 and 993, TLS 1.2+, trusted certificate | Built in; Let's Encrypt via `setup.sh` |
+| SPF covering every sending IP | Publish the TXT record the panel shows under Mail servers → Sending IPs at the provider's SPF include name |
+| DKIM signing; never send unsigned | OpenDKIM, keys from the panel (section 5) |
+| DMARC on every customer domain | Part of the DNS records the panel shows per domain |
+| No open relay; AUTH only over TLS; senders can only send as themselves | Built in; verified by **Run check** |
+| Bounces: undeliverable mail returns after 2 days; postmaster gets resource/software errors | Built in (`main.cf`) |
+| Polite delivery: at most 10 parallel connections per destination, back-off on failures | Built in (`main.cf`) |
+| Inbound sender checks: unknown sender domains refused on port 25 | Built in (`main.cf`) |
+
+## Several sending IPs
+
+Each domain sends from **one fixed IP**. The panel binds a domain to the active IP with the fewest domains when its first mailbox is created, and the binding then stays. This keeps every domain's reputation tied to one IP and one HELO name, which is what receivers expect.
+
+1. Add the IP to the host's network interface (netplan; your VPS provider documents how) and set its PTR to its own hostname, for example `mail2.example.com`, with an A record back to the IP.
+2. In the panel: Mail servers → your server → **Sending IPs → Add IP** (IP, a short name such as `ip2`, the PTR hostname).
+3. Copy the `SENDING_IPS=...` line the panel shows into `infra/mailserver/vps/.env` and rerun `setup.sh` (or restart the mail server). Each IP becomes a Postfix transport with its own source address and HELO name.
+4. Publish the SPF record the panel shows, so every domain's `include:` covers all IPs.
+5. **Run check**: it now checks the reverse DNS of every IP.
+
+What it deliberately does **not** do:
+- **No per-message or per-mailbox rotation**, and nothing moves a domain automatically. Spreading one sender over many IPs, or moving a listed sender to a clean IP, is how spam filters get evaded; receivers treat it as such.
+- **Stop new domains** on an IP only stops new bindings; its domains keep sending through it.
+- **Moving a domain** is owner-only, needs a reason (kept in the activity log), and is refused while the domain itself is on a blocklist. A move reaches new sender/recipient pairs at once and repeated ones within about two minutes (Postfix caches the last routing result per pair).
+
+Existing installations: rerun `docs/mailserver/mailserver-schema.sql` and the grants in `roles.sql` on the mail-server database (both are safe to run again), then set `POSTMASTER_ADDRESS` and restart the container. It refuses to start without it.
+
 ## 1. Before you start (blockers from the audit, §4A)
 
 - **A host where outbound port 25 is open.** Most clouds block it by default. Hetzner, OVH and similar unblock it on request; AWS needs a removal request.
@@ -60,6 +104,8 @@ services:
       DB_PASSWORD: ${MAIL_READER_PASSWORD}
       TLS_CERT: /etc/letsencrypt/live/mail1.example.com/fullchain.pem
       TLS_KEY: /etc/letsencrypt/live/mail1.example.com/privkey.pem
+      POSTMASTER_ADDRESS: postmaster@example.com   # required: postmaster@/abuse@ of every domain go here
+      SENDING_IPS: ""                          # optional: "ip1:203.0.113.10:mail1.example.com ip2:..." (see Several sending IPs)
       # RELAYHOST is left empty in production: deliver directly.
     ports: ["25:25", "587:587", "993:993"]
     volumes:
@@ -121,5 +167,5 @@ The check opens connections and walks the SMTP dialogue only up to `RCPT TO`. It
 
 - **Dovecot slows logins after failed passwords.** The delay applies per client IP and reaches about 15 seconds. The panel's sending engine connects from one IP, so a single mailbox with a wrong stored password slows logins for all of them. The sending engine's auth timeout must stay above about 20 seconds, and the cause should be fixed rather than retried.
 - **Inbound spam filtering is not included.** These mailboxes mostly receive replies and bounces. If they become reachable by the public, add rspamd before relying on them.
-- **No IP rotation.** Each mailbox sends through this server's IP(s) as configured. Binding domains to dedicated IPs is a deliberate later step, not a way around provider limits.
+- **No IP rotation.** Each domain sends from the one IP it is bound to (see *Several sending IPs*). Moving domains between IPs is a manual, audited owner action, never a way around blocklists or limits.
 - **Logs** go to the container's stdout (`docker logs mailserver`): Postfix delivery status, OpenDKIM signing and Dovecot logins.

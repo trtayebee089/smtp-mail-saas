@@ -106,7 +106,9 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`INSERT INTO ${this.domainsTable} (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, [domain]);
+      // The panel owns the domain → sending IP binding; a null transport never clears one already set.
+      await client.query(`INSERT INTO ${this.domainsTable} (domain, transport) VALUES ($1, $2)
+         ON CONFLICT (domain) DO UPDATE SET transport = COALESCE(EXCLUDED.transport, ${this.domainsTable}.transport)`, [domain, req.domainTransport ?? null]);
       // ON CONFLICT DO NOTHING: a retry never duplicates and never overwrites an existing user's password.
       await client.query(
         `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active) VALUES ($1,$2,$3,$4,true)
@@ -123,6 +125,11 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     } finally {
       client.release();
     }
+  }
+
+  async setDomainTransport(domain: string, transport: string | null) {
+    if (transport !== null && !/^[a-z][a-z0-9_-]{0,19}$/.test(transport)) throw new ProviderError(`Invalid transport name "${transport}"`, true);
+    await this.run(`UPDATE ${this.domainsTable} SET transport=$2 WHERE domain=$1`, [domain.toLowerCase(), transport]);
   }
 
   async listMailboxes() {

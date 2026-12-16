@@ -62,7 +62,7 @@ export async function registerScaleRoutes(app: FastifyInstance, opts: { reputati
   // ---- Reputation ----
   if (opts.reputation !== false) {
     app.get('/api/reputation', viewer, async (req) => rep.reputationOverview(actor(req).orgId));
-    app.post('/api/sending-ips', admin, async (req) => rep.addSendingIp(actor(req), z.object({
+    app.post('/api/sending-ips', { preHandler: requireRole('owner') }, async (req) => rep.addSendingIp(actor(req), z.object({
       ip: z.string(), providerId: uuid.nullable().optional(), expectedPtr: z.string().max(253).nullable().optional(), notes: z.string().max(500).nullable().optional() }).parse(req.body)));
     app.post('/api/reputation/check', operator, async (req) => {
       const b = z.object({ domainIds: z.array(uuid).max(5000).default([]), ipIds: z.array(uuid).max(1000).default([]) }).parse(req.body ?? {});

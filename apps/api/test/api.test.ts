@@ -10,7 +10,16 @@ import { getPool, makeUser, resetDb } from './helpers.js';
 let app: FastifyInstance;
 let orgId: string;
 
+/** One session per user for the whole file: the login route allows 10 attempts per minute per IP. */
+const sessions = new Map<string, { cookie: string; csrf: string }>();
 async function login(email: string, password: string) {
+  const cached = sessions.get(email);
+  if (cached) return cached;
+  const s = await freshLogin(email, password);
+  sessions.set(email, s);
+  return s;
+}
+async function freshLogin(email: string, password: string) {
   const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
   expect(res.statusCode).toBe(200);
   const cookie = res.cookies.find((c) => c.name === 'mi_session')!;
@@ -84,6 +93,17 @@ describe('HTTP API security', () => {
     const logs = await app.inject({ method: 'GET', url: '/api/audit-logs', headers: h });
     expect(logs.body).not.toContain('pat_super_secret_value');
     expect(logs.json().items.map((i: any) => i.action)).toContain('provider.secret_set');
+  });
+
+  it('accepts an SPF include name with an underscore label, and still rejects junk', async () => {
+    const s = await login('owner@example.com', 'correct-horse-battery');
+    const h = { cookie: s.cookie, 'x-csrf-token': s.csrf };
+    const ok = await app.inject({ method: 'POST', url: '/api/providers', headers: h, payload: { name: 'SPF ok', kind: 'manual', spfInclude: '_spf.mail.example.com' } });
+    expect(ok.statusCode).toBe(200);
+    for (const bad of ['_spf', 'mail._example.com', 'not a host', '_spf._com']) {
+      const r = await app.inject({ method: 'POST', url: '/api/providers', headers: h, payload: { name: `SPF ${bad}`, kind: 'manual', spfInclude: bad } });
+      expect(r.statusCode, bad).toBe(400);
+    }
   });
 
   it('lets only the owner set up mail providers', async () => {

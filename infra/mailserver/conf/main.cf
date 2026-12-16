@@ -19,6 +19,10 @@ alias_database =
 virtual_mailbox_domains = pgsql:/etc/postfix/pgsql-domains.cf
 virtual_mailbox_maps = pgsql:/etc/postfix/pgsql-users.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
+# postmaster@ and abuse@ of every domain (RFC 5321 / RFC 2142) plus explicit forwards from mail_aliases.
+virtual_alias_maps = pgsql:/etc/postfix/pgsql-aliases.cf, texthash:/etc/postfix/static-aliases
+# The server's own hostname receives postmaster@/abuse@ too (mail to it is routed by its A record).
+virtual_alias_domains = ${MAIL_HOSTNAME}
 
 # ---- TLS ----
 smtpd_tls_cert_file = ${TLS_CERT}
@@ -28,9 +32,11 @@ smtpd_tls_auth_only = yes
 smtpd_tls_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
 smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
 smtpd_tls_loglevel = 1
+smtpd_tls_received_header = yes
 smtp_tls_security_level = may
 smtp_tls_protocols = !SSLv2, !SSLv3
 smtp_tls_loglevel = 1
+smtp_tls_note_starttls_offer = yes
 smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
 relayhost = ${RELAYHOST}
 
@@ -43,7 +49,7 @@ smtpd_sender_login_maps = pgsql:/etc/postfix/pgsql-sender-login.cf
 
 # ---- Port 25: accept mail for our own domains only, never relay ----
 smtpd_helo_restrictions = permit_mynetworks, reject_invalid_helo_hostname, reject_non_fqdn_helo_hostname
-smtpd_sender_restrictions = reject_non_fqdn_sender
+smtpd_sender_restrictions = reject_non_fqdn_sender, reject_unknown_sender_domain
 smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
 smtpd_recipient_restrictions = reject_non_fqdn_recipient, permit_mynetworks, reject_unauth_destination, reject_unknown_recipient_domain
 smtpd_data_restrictions = reject_unauth_pipelining
@@ -55,6 +61,22 @@ smtpd_client_auth_rate_limit = 20
 smtpd_error_sleep_time = 2s
 smtpd_soft_error_limit = 5
 smtpd_hard_error_limit = 10
+
+# ---- Outbound delivery ----
+# Each domain leaves through its own fixed IP and HELO name (transports generated from SENDING_IPS at start).
+# Domains with no transport use the default smtp transport: the server's primary IP and $myhostname.
+sender_dependent_default_transport_maps = pgsql:/etc/postfix/pgsql-sender-transport.cf
+# Be polite to receivers: modest parallelism per destination, back off on failures.
+default_destination_concurrency_limit = 10
+default_destination_recipient_limit = 50
+smtp_destination_concurrency_failed_cohort_limit = 5
+smtp_connect_timeout = 30s
+# Undeliverable mail bounces after 2 days instead of 5; failures are reported to postmaster.
+maximal_queue_lifetime = 2d
+bounce_queue_lifetime = 2d
+notify_classes = resource, software
+bounce_notice_recipient = postmaster
+2bounce_notice_recipient = postmaster
 
 # ---- DKIM (OpenDKIM milter) ----
 smtpd_milters = inet:127.0.0.1:8891

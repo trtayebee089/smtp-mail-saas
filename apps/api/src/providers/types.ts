@@ -50,6 +50,8 @@ export type CreateMailboxRequest = {
   lastName: string;
   /** Password we generated and already stored in the vault (so retries reuse it). */
   password: string;
+  /** Own mail server only: the Postfix transport (sending IP) the domain is bound to. Null = the server's default IP. */
+  domainTransport?: string | null;
 };
 
 export type ProviderCapabilities = {
@@ -76,6 +78,8 @@ export interface ProviderAdapter {
   createMailbox(req: CreateMailboxRequest): Promise<RemoteMailbox>;
   listMailboxes(): Promise<RemoteMailbox[]>;
   listDomains(): Promise<RemoteDomain[]>;
+  /** Own mail server only: point a domain's outbound mail at another sending IP (Postfix transport), or the default. */
+  setDomainTransport?(domain: string, transport: string | null): Promise<void>;
   close?(): Promise<void>;
 }
 

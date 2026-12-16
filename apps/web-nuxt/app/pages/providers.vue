@@ -83,6 +83,7 @@ const kindDescription = computed(() => kinds.data.value?.find((k) => k.kind === 
           <Notice v-else tone="info">Provisioning through this provider is enabled.</Notice>
           <div v-if="p.last_health_message" class="muted small">Last health check {{ fmtAgo(p.last_health_at) }}: {{ p.last_health_message }}</div>
           <ProvidersServerCheck v-if="p.kind === 'dovecot_sql'" :p="p" :can-run="can('owner')" :busy="busy" @run="serverCheck(p)" />
+          <ProvidersSendingIps v-if="p.kind === 'dovecot_sql' && can('owner')" :p="p" />
           <div class="row wrap">
             <button v-if="can('operator')" class="btn sm" :disabled="busy" @click="health(p)"><Icon name="zap" />Health check</button>
             <button v-if="can('owner') && !p.is_default && p.enabled" class="btn sm" :disabled="busy" @click="makeDefault(p)"><Icon name="flag" />Make default</button>

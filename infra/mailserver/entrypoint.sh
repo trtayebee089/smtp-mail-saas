@@ -9,13 +9,14 @@ set -euo pipefail
 : "${DB_NAME:?DB_NAME is required}"
 : "${DB_USER:?DB_USER is required}"
 : "${DB_PASSWORD:?DB_PASSWORD is required}"
+: "${POSTMASTER_ADDRESS:?POSTMASTER_ADDRESS is required (a monitored mailbox for postmaster@ and abuse@ of every domain)}"
 export DB_PORT="${DB_PORT:-5432}"
 export RELAYHOST="${RELAYHOST:-}"
 export MILTER_DEFAULT_ACTION="${MILTER_DEFAULT_ACTION:-tempfail}"
 export TLS_CERT="${TLS_CERT:-/etc/mailserver/tls/fullchain.pem}"
 export TLS_KEY="${TLS_KEY:-/etc/mailserver/tls/privkey.pem}"
 DKIM_SOURCE="${DKIM_SOURCE:-/dkim}"
-VARS='${MAIL_HOSTNAME} ${DB_HOST} ${DB_PORT} ${DB_NAME} ${DB_USER} ${DB_PASSWORD} ${RELAYHOST} ${MILTER_DEFAULT_ACTION} ${TLS_CERT} ${TLS_KEY}'
+VARS='${MAIL_HOSTNAME} ${DB_HOST} ${DB_PORT} ${DB_NAME} ${DB_USER} ${DB_PASSWORD} ${RELAYHOST} ${MILTER_DEFAULT_ACTION} ${TLS_CERT} ${TLS_KEY} ${POSTMASTER_ADDRESS}'
 
 log() { echo "[mailserver] $*"; }
 
@@ -48,7 +49,7 @@ unset PGPASSWORD
 # ---- Render configuration ----
 render() { envsubst "$VARS" < "/opt/mailserver/conf/$1" > "$2"; }
 render main.cf /etc/postfix/main.cf
-for f in pgsql-domains.cf pgsql-users.cf pgsql-sender-login.cf; do
+for f in pgsql-domains.cf pgsql-users.cf pgsql-sender-login.cf pgsql-sender-transport.cf pgsql-aliases.cf; do
   render "$f" "/etc/postfix/$f"; chown root:postfix "/etc/postfix/$f"; chmod 640 "/etc/postfix/$f"
 done
 render dovecot.conf /etc/dovecot/dovecot.conf
@@ -70,6 +71,26 @@ postconf -P \
   'submission/inet/smtpd_relay_restrictions=permit_sasl_authenticated,reject' \
   'submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject' \
   'submission/inet/milter_macro_daemon_name=ORIGINATING'
+# postmaster@/abuse@ of the server's own hostname.
+printf 'postmaster@%s %s\nabuse@%s %s\n' "$MAIL_HOSTNAME" "$POSTMASTER_ADDRESS" "$MAIL_HOSTNAME" "$POSTMASTER_ADDRESS" > /etc/postfix/static-aliases
+
+# ---- Sending IPs: one Postfix transport per IP, each with its own source address and HELO name ----
+# SENDING_IPS="ip1:203.0.113.10:mail1.example.com ip2:203.0.113.11:mail2.example.com" (spaces or commas).
+# The panel binds each domain to one of these names (mail_domains.transport); the binding never changes by itself.
+# The HELO name must be the IP's PTR. In production the container needs host networking to bind public IPs.
+SENDING_IPS="${SENDING_IPS:-}"
+for entry in ${SENDING_IPS//,/ }; do
+  IFS=: read -r name ip helo <<<"$entry"
+  if [[ ! "$name" =~ ^[a-z][a-z0-9_-]{0,19}$ ]] || [[ ! "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || [[ ! "$helo" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+    log "Invalid SENDING_IPS entry '$entry' (expected name:ipv4:helo-hostname)"; exit 1
+  fi
+  if [[ "$name" =~ ^(smtp|lmtp|local|virtual|relay|submission|error|retry|discard)$ ]]; then log "SENDING_IPS name '$name' is reserved"; exit 1; fi
+  postconf -M "${name}/unix=${name} unix - - n - - smtp"
+  postconf -P "${name}/unix/smtp_bind_address=${ip}" "${name}/unix/smtp_helo_name=${helo}" "${name}/unix/syslog_name=postfix/${name}"
+  log "Sending IP ${name}: ${ip} (HELO ${helo})"
+done
+[[ -z "$SENDING_IPS" ]] && log "SENDING_IPS not set: all domains send from the primary IP as ${MAIL_HOSTNAME}"
+
 postfix check
 
 # ---- OpenDKIM keys ----

@@ -17,9 +17,24 @@ CREATE TABLE IF NOT EXISTS mail_users (
   created_at     timestamptz NOT NULL DEFAULT now()
 );
 
+-- ---- Multi-IP sending: each domain sends from ONE fixed IP (its Postfix transport), set by the control panel. ----
+-- NULL = the server's default IP. The transport names are defined on the mail server (SENDING_IPS env); a name
+-- that is not defined there makes Postfix defer the mail rather than send it from another IP.
+ALTER TABLE mail_domains ADD COLUMN IF NOT EXISTS transport text
+  CHECK (transport IS NULL OR transport ~ '^[a-z][a-z0-9_-]{0,19}$');
+
+-- ---- Aliases (forwarding), e.g. a customer's own postmaster@/abuse@. Without a row here, postmaster@ and abuse@
+-- of every active domain go to the platform's POSTMASTER_ADDRESS (RFC 5321 §4.5.1, RFC 2142). ----
+CREATE TABLE IF NOT EXISTS mail_aliases (
+  source       text PRIMARY KEY,        -- full address: postmaster@example.com
+  destination  text NOT NULL,           -- one address, or several separated by commas
+  active       boolean NOT NULL DEFAULT true,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
 -- Least-privilege role for the control panel:
 -- CREATE ROLE mailinfra_provisioner LOGIN PASSWORD '...';
--- GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users TO mailinfra_provisioner;
+-- GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases TO mailinfra_provisioner;
 
 -- ---- Dovecot (dovecot-sql.conf.ext) ----
 -- driver = pgsql

@@ -19,6 +19,7 @@ import { runServerCheck } from '../src/services/mailServer.js';
 import { _setProbeOverrides } from '../src/services/mailboxes.js';
 import { createProvider, setProviderSecret } from '../src/services/providers.js';
 import { requestCreateBatch, runProvisioningJob } from '../src/services/provisioning.js';
+import { addSendingIp, moveDomainSendingIp } from '../src/services/sendingIps.js';
 import { actorFor, healthyDns, resetDb } from './helpers.js';
 
 /**
@@ -62,6 +63,7 @@ async function fetchRaw(client: ImapFlow, subject: string, timeoutMs = 20000): P
 
 describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKIM container)', () => {
   let orgId: string; let providerId: string; let domainId: string;
+  const ipIds: Record<string, string> = {};
   const pw: Record<string, string> = {};
   const mailDb = new pg.Pool({ connectionString: MAIL_DB, max: 2 });
 
@@ -77,6 +79,9 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     });
     await setProviderSecret(a, p.id, MAIL_DB);
     providerId = p.id;
+    // The dev container defines transports ip1 and ip2 (SENDING_IPS in docker-compose.yml), told apart by HELO name.
+    ipIds.ip1 = (await addSendingIp(a, p.id, { ip: '192.0.2.1', transport: 'ip1', expectedPtr: 'out1.mailinfra.test' })).id;
+    ipIds.ip2 = (await addSendingIp(a, p.id, { ip: '192.0.2.2', transport: 'ip2', expectedPtr: 'out2.mailinfra.test' })).id;
     domainId = (await createDomain(a, { name: DOMAIN, providerId: p.id, mailboxCapacity: 10 })).id;
   });
 
@@ -181,14 +186,52 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     expect(r?.status?.result).toBe('pass');
   }, 120000);
 
+  /** Sends from alice and returns the raw message as GreenMail received it (outbound is relayed there in dev). */
+  async function sendOut(rcpt: string, subject: string) {
+    await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: rcpt, subject, text: 'Routing check' });
+    const gm = new ImapFlow({ ...GM, secure: false, auth: { user: rcpt, pass: 'x' }, logger: false });
+    await gm.connect();
+    return fetchRaw(gm, subject, 20000).finally(() => gm.logout().catch(() => undefined));
+  }
+
+  it('sends each domain from its own bound IP (HELO), and follows an owner move', async () => {
+    const { rows } = await mailDb.query(`SELECT transport FROM mail_domains WHERE domain=$1`, [DOMAIN]);
+    expect(rows[0].transport).toBe('ip1'); // bound by provisioning: first domain on the least-loaded IP
+    const rcpt = `route-${run}@outside.test`;
+    const first = await sendOut(rcpt, `route ${run} ip1`);
+    expect(first).toMatch(/out1\.mailinfra\.test/);
+    expect(first).not.toMatch(/out2\.mailinfra\.test/);
+
+    await moveDomainSendingIp(actorFor(orgId, 'owner'), domainId, ipIds.ip2, 'e2e: move to ip2');
+    expect((await mailDb.query(`SELECT transport FROM mail_domains WHERE domain=$1`, [DOMAIN])).rows[0].transport).toBe('ip2');
+    // Postfix caches the last routing result per sender+recipient inside its long-lived processes (up to ~100 s idle),
+    // so a move applies to new sender/recipient pairs at once and to repeated ones within a couple of minutes.
+    const second = await sendOut(`route2-${run}@outside.test`, `route ${run} ip2`);
+    expect(second).toMatch(/out2\.mailinfra\.test/);
+    expect(second).not.toMatch(/out1\.mailinfra\.test/);
+  }, 90000);
+
+  it('delivers postmaster@ and abuse@ of every domain to the platform postmaster', async () => {
+    const subject = `postmaster ${run}`;
+    await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: [`postmaster@${DOMAIN}`, `abuse@${DOMAIN}`], subject, text: 'RFC 2142' });
+    const gm = new ImapFlow({ ...GM, secure: false, auth: { user: 'postmaster@platform.mailinfra.test', pass: 'x' }, logger: false });
+    await gm.connect();
+    const raw = await fetchRaw(gm, subject, 20000).finally(() => gm.logout().catch(() => undefined));
+    expect(raw, 'postmaster mail did not arrive').toBeTruthy();
+    // Unknown addresses are still refused at RCPT (no catch-all).
+    const err = await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: `nobody-${run}@${DOMAIN}`, subject: 'x', text: 'x' }).then(() => null, (e) => e);
+    expect(err?.responseCode).toBe(550);
+  }, 60000);
+
   it('deployment check: not an open relay, TLS before AUTH, unauthenticated submission refused', async () => {
-    await q(`INSERT INTO sending_ips (org_id, ip, provider_id) VALUES ($1, '203.0.113.10', $2)`, [orgId, providerId]);
-    const lookup = { reverse: async () => ['mx.mailinfra.test'], a: async (n: string) => (n === 'mx.mailinfra.test' ? ['203.0.113.10'] : []) };
+    // Both sending IPs added in beforeAll are checked: the first against the server hostname, the second against its own PTR.
+    const ptrs: Record<string, string> = { '192.0.2.1': 'mx.mailinfra.test', '192.0.2.2': 'out2.mailinfra.test' };
+    const lookup = { reverse: async (ip: string) => (ptrs[ip] ? [ptrs[ip]] : []), a: async (n: string) => Object.keys(ptrs).filter((ip) => ptrs[ip] === n) };
     const r = await runServerCheck(actorFor(orgId), providerId, lookup);
     const s = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
     expect(s).toMatchObject({
       mx_banner: 'pass', mx_auth_plaintext: 'pass', open_relay: 'pass', mx_tls: 'warn',
-      sub_auth_plaintext: 'pass', sub_auth: 'pass', sub_unauth: 'pass', ptr: 'pass',
+      sub_auth_plaintext: 'pass', sub_auth: 'pass', sub_unauth: 'pass', ptr: 'pass', 'ptr:192.0.2.2': 'pass',
       sub_tls: 'fail', // self-signed dev certificate: correctly not production-ready
       imap_tls: 'warn',
     });

@@ -13,6 +13,7 @@ import { audit } from '../services/audit.js';
 import * as domains from '../services/domains.js';
 import * as mailboxes from '../services/mailboxes.js';
 import * as providers from '../services/providers.js';
+import * as sendingIps from '../services/sendingIps.js';
 import * as provisioning from '../services/provisioning.js';
 import * as suppressions from '../services/suppressions.js';
 import { verifyLogin } from '../auth/auth.js';
@@ -85,6 +86,19 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/providers/:id', owner, async (req) => { await providers.deleteProvider(actor(req), idParam.parse(req.params).id); return { ok: true }; });
   app.put('/api/providers/:id/secret', owner, async (req) =>
     providers.setProviderSecret(actor(req), idParam.parse(req.params).id, z.object({ secret: z.string().min(1).max(4000) }).parse(req.body).secret));
+  // Sending IPs of our own mail server and the domain → IP binding (owner only; see services/sendingIps.ts for the rules).
+  app.get('/api/providers/:id/sending-ips', owner, async (req) => sendingIps.listSendingIps(actor(req).orgId, idParam.parse(req.params).id));
+  app.post('/api/providers/:id/sending-ips', owner, async (req) => sendingIps.addSendingIp(actor(req), idParam.parse(req.params).id, z.object({
+    ip: z.string().trim().max(45), transport: z.string().max(20), expectedPtr: z.string().max(253), notes: z.string().max(500).nullable().optional() }).parse(req.body)));
+  app.patch('/api/sending-ips/:id', owner, async (req) => {
+    await sendingIps.updateSendingIp(actor(req), idParam.parse(req.params).id, z.object({
+      active: z.boolean().optional(), expectedPtr: z.string().max(253).optional(), notes: z.string().max(500).nullable().optional() }).parse(req.body));
+    return { ok: true };
+  });
+  app.post('/api/domains/:id/sending-ip', owner, async (req) => {
+    const b = z.object({ sendingIpId: uuid.nullable(), reason: z.string().max(500) }).parse(req.body);
+    return sendingIps.moveDomainSendingIp(actor(req), idParam.parse(req.params).id, b.sendingIpId, b.reason);
+  });
   app.post('/api/providers/:id/health', operator, async (req) => providers.providerHealth(actor(req), idParam.parse(req.params).id));
   app.post('/api/providers/:id/sync', owner, async (req) =>
     providers.syncFromProvider(actor(req), idParam.parse(req.params).id, z.object({ verify: z.boolean().default(false), dryRun: z.boolean().default(false), includeNotActive: z.boolean().default(false) }).parse(req.body ?? {})));

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getPool, one, q, withTx } from '../db/pool.js';
 import { badRequest, conflict, notFound, NotSupportedError } from '../lib/errors.js';
-import { isValidHostname, validateDomain } from '../lib/validation.js';
+import { isValidDnsName, isValidHostname, validateDomain } from '../lib/validation.js';
 import { replaceSecret, storeSecret } from '../lib/vault.js';
 import { adapterFor, loadProvider } from '../providers/registry.js';
 import type { ProviderRow } from '../providers/types.js';
@@ -26,7 +26,7 @@ export const providerSchema = z.object({
   domainDailyLimit: z.number().int().min(0).max(1000000).nullable().optional(),
   maxMailboxesPerDomain: z.number().int().min(1).max(1000).optional(),
   expectedMx: z.array(z.string().trim().refine(isValidHostname, 'Invalid MX hostname')).max(10).optional(),
-  spfInclude: z.string().trim().refine((s) => validateDomain(s).ok, 'Invalid SPF include host').nullable().optional(),
+  spfInclude: z.string().trim().refine(isValidDnsName, 'Invalid SPF include host').nullable().optional(),
   dkimSelectors: z.array(z.string().trim().regex(/^[a-z0-9._-]{1,63}$/i)).max(10).optional(),
   enabled: z.boolean().optional(),
   /** The provider new domains use unless their MX already points at another one. One per organization. */

@@ -83,7 +83,7 @@ describe('Dovecot SQL adapter (against a real Postgres mail-server schema)', () 
     if (!/_test(\?|$)/.test(url)) throw new Error(`Refusing to drop mail tables in non-test database: ${url}`);
     const c = new pg.Client({ connectionString: url });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS mail_users; DROP TABLE IF EXISTS mail_domains;');
+    await c.query('DROP TABLE IF EXISTS mail_aliases; DROP TABLE IF EXISTS mail_users; DROP TABLE IF EXISTS mail_domains;');
     await c.query(fs.readFileSync(new URL('../../../docs/mailserver/mailserver-schema.sql', import.meta.url), 'utf8'));
     await c.end();
     adapter = new DovecotSqlAdapter({ provider: baseRow({ id: 'dov1', kind: 'dovecot_sql' }), getSecret: async () => url });
@@ -104,5 +104,21 @@ describe('Dovecot SQL adapter (against a real Postgres mail-server schema)', () 
     expect(bcrypt.compareSync('First-Password-1', rows[0].password_hash.slice(11).replace('$2y$', '$2b$'))).toBe(true);
     expect((await adapter.healthCheck()).message).toMatch(/1 users, 1 domains/);
     expect(await adapter.lookupMailbox('nobody@own-infra.example')).toBeNull();
+  });
+
+  it('writes the domain sending IP, never clears it with null, and moves it on request', async () => {
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    const t = async (d: string) => (await c.query(`SELECT transport FROM mail_domains WHERE domain=$1`, [d])).rows[0]?.transport;
+    await adapter.createMailbox({ email: 'a@ip-bound.example', firstName: 'A', lastName: 'B', password: 'Pw-aaaaaaaa-1', domainTransport: 'ip2' });
+    expect(await t('ip-bound.example')).toBe('ip2');
+    await adapter.createMailbox({ email: 'b@ip-bound.example', firstName: 'B', lastName: 'C', password: 'Pw-bbbbbbbb-1', domainTransport: null });
+    expect(await t('ip-bound.example')).toBe('ip2');
+    await adapter.setDomainTransport('ip-bound.example', 'ip1');
+    expect(await t('ip-bound.example')).toBe('ip1');
+    await adapter.setDomainTransport('ip-bound.example', null);
+    expect(await t('ip-bound.example')).toBeNull();
+    await expect(adapter.setDomainTransport('ip-bound.example', 'bad name')).rejects.toThrow(/Invalid transport/);
+    await c.end();
   });
 });

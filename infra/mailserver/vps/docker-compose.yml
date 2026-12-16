@@ -1,0 +1,52 @@
+# Production mail host: Postfix + Dovecot + OpenDKIM (infra/mailserver) and its mailbox database.
+# Run from the repository root:  docker compose -f infra/mailserver/vps/docker-compose.yml --env-file infra/mailserver/vps/.env up -d --build
+# setup.sh does all of this (and the firewall, certificate and database roles) for you.
+name: mailinfra-mail
+
+services:
+  maildb:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mailserver
+      POSTGRES_USER: maildb_admin
+      POSTGRES_PASSWORD: ${MAILDB_PASSWORD:?set MAILDB_PASSWORD}
+    ports:
+      - "${MAILDB_BIND:-127.0.0.1}:5432:5432"
+    volumes:
+      - maildb:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maildb_admin -d mailserver"]
+      interval: 5s
+      retries: 20
+
+  mailserver:
+    build:
+      context: ../../..
+      dockerfile: infra/mailserver/Dockerfile
+    image: mailinfra-mailserver:latest
+    restart: unless-stopped
+    # Host networking: Postfix binds each public sending IP directly, sees real client IPs on port 25,
+    # and reaches the database on 127.0.0.1.
+    network_mode: host
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:?set MAIL_HOSTNAME}
+      POSTMASTER_ADDRESS: ${POSTMASTER_ADDRESS:?set POSTMASTER_ADDRESS}
+      SENDING_IPS: ${SENDING_IPS:-}
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: mailserver
+      DB_USER: mail_reader
+      DB_PASSWORD: ${MAIL_READER_PASSWORD:?set MAIL_READER_PASSWORD}
+      TLS_CERT: /etc/letsencrypt/live/${MAIL_HOSTNAME}/fullchain.pem
+      TLS_KEY: /etc/letsencrypt/live/${MAIL_HOSTNAME}/privkey.pem
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /srv/mailserver/dkim:/dkim:ro
+      - /srv/mailserver/vmail:/var/vmail
+    depends_on:
+      maildb:
+        condition: service_healthy
+
+volumes:
+  maildb:

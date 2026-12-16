@@ -16,6 +16,14 @@ function startEdit() {
   edit.value = { providerId: x.provider_id, mailboxCapacity: x.mailbox_capacity, dkimSelector: x.dkim_selector ?? '', registrar: x.registrar, dnsProvider: x.dns_provider, notes: x.notes };
 }
 const AUTH_TYPES = ['mx', 'spf', 'dkim', 'dmarc'] as const;
+
+// Owner only: move the domain to another sending IP of its mail server (audited, with a reason; refused while listed).
+const moving = ref(false);
+const move = ref<{ ipId: string; reason: string }>({ ipId: '', reason: '' });
+const ipList = useQuery<any>(() => (moving.value && d.value?.provider_id ? `/api/providers/${d.value.provider_id}/sending-ips` : null));
+function openMove() { move.value = { ipId: '', reason: '' }; moving.value = true; }
+const doMove = () => run(() => api(`/api/domains/${props.id}/sending-ip`, { method: 'POST', body: { sendingIpId: move.value.ipId || null, reason: move.value.reason } }),
+  (r: any) => `${r.domain} now sends from ${r.to ?? 'the server default IP'}`).then((r) => { if (r) { moving.value = false; after(); } });
 </script>
 
 <template>
@@ -58,7 +66,13 @@ const AUTH_TYPES = ['mx', 'spf', 'dkim', 'dmarc'] as const;
       <div class="section-title">Details</div>
       <template v-if="!edit">
         <dl class="kv">
-          <dt>Provider</dt><dd>{{ d.provider_name ?? '—' }} <span v-if="d.provider_kind" class="tag">{{ d.provider_kind }}</span></dd>
+          <template v-if="can('owner')">
+            <dt>Mail server</dt><dd>{{ d.provider_name ?? '—' }} <span v-if="d.provider_kind" class="tag">{{ d.provider_kind }}</span></dd>
+            <template v-if="d.provider_kind === 'dovecot_sql'">
+              <dt>Sending IP</dt>
+              <dd class="row"><span class="mono">{{ d.sending_ip ?? 'server default' }}</span><span class="spacer" /><button class="btn sm ghost" @click="openMove">Move…</button></dd>
+            </template>
+          </template>
           <dt>Registrar</dt><dd>{{ d.registrar ?? '—' }}</dd>
           <dt>DNS provider</dt><dd>{{ d.dns_provider ?? '—' }}</dd>
           <dt>Mailboxes</dt><dd>{{ d.mailbox_count }} of {{ d.mailbox_capacity }} ({{ d.active_mailbox_count }} active)</dd>
@@ -90,5 +104,19 @@ const AUTH_TYPES = ['mx', 'spf', 'dkim', 'dmarc'] as const;
         <div class="row"><button class="btn primary sm" :disabled="busy" @click="save">Save</button><button class="btn sm" @click="edit = null">Cancel</button></div>
       </div>
     </template>
+    <Modal :open="moving" title="Move to another sending IP" @close="moving = false">
+      <Notice tone="plain">The domain's mail will leave from the chosen IP. Make sure its SPF covers that IP. Moves are recorded with your reason. A domain on a blocklist cannot be moved.</Notice>
+      <Field label="Sending IP">
+        <select v-model="move.ipId" class="select">
+          <option value="">Server default IP</option>
+          <option v-for="ip in ipList.data.value?.ips ?? []" :key="ip.id" :value="ip.id" :disabled="!ip.transport">{{ ip.ip }} ({{ ip.transport }}, {{ ip.domain_count }} domains)</option>
+        </select>
+      </Field>
+      <Field label="Reason"><input v-model="move.reason" class="input" placeholder="e.g. retiring this IP"></Field>
+      <template #footer>
+        <button class="btn" @click="moving = false">Cancel</button>
+        <button class="btn primary" :disabled="busy || move.reason.trim().length < 5" @click="doMove">Move</button>
+      </template>
+    </Modal>
   </Drawer>
 </template>
