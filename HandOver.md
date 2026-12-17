@@ -1,9 +1,9 @@
 # Handover: MailInfra (MVP 1)
 
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
-> Read this first on a new device. The details are in `README.md` and `docs/`.
+> Read this first on a new device, together with [CLAUDE.md](CLAUDE.md) (current work, feature inventory, decisions, skills and tools; loaded automatically by Claude Code). The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-12-07 · branch `mvp1/milestone-1` · last feature work: automatic domain setup, Maildoso-format tool files (see change log)_
+_Last updated: 2026-12-17 · branch `mvp1/nuxt-panel` (= `mvp1/milestone-1`, `4690dc3`) · last feature work: several sending IPs, mandatory SMTP settings, VPS kit (see change log)_
 
 ---
 
@@ -131,6 +131,11 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-17: CLAUDE.md project tracker
+- Added `CLAUDE.md` at the repo root, so another Claude account or device starts with the full picture. It holds what is in progress and next, a feature inventory with status (incl. what is ported to Laravel), run commands and ports for both stacks, the rules, a decisions log, blockers, the Maildoso API facts, the skills/plugins/tools used, and a session history.
+- Claude Code loads `CLAUDE.md` automatically; Claude's own memory notes are local to one machine, so their facts were copied into it.
+- From now on, update both `CLAUDE.md` (section 1 "Now" and the feature table) and this change log after every piece of work.
 
 ### 2026-12-12: Own mail server: several sending IPs, mandatory settings, VPS setup script (branch mvp1/nuxt-panel)
 
