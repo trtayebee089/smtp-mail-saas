@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-21 · active branch `mvp1/nuxt-panel` (same commit as `mvp1/milestone-1`: `4690dc3`)_
+_Last updated: 2026-12-21 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -27,7 +27,7 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Last done (2026-12-12 → pushed 2026-12-16, `4690dc3`):** own mail server supports several sending IPs (one fixed IP per domain, *not* rotation), mandatory postmaster/abuse addresses, delivery settings, and a VPS setup kit (`infra/mailserver/vps/`). Pushed to `mvp1/nuxt-panel` and fast-forwarded `mvp1/milestone-1` (the default branch, used as "main"; there is no `main`).
 
-**Latest (2026-12-21, not committed yet):** the Create mailboxes form now has one row per mailbox with separate First name, Last name and Email address fields, and an Address format dropdown (`first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`). The address fills in from the format and can be overwritten per row. Done in both panels; the bulk-allocation API also accepts `flast` and `firstlast`.
+**Latest (2026-12-21, `10ed5cf`, pushed):** the Create mailboxes form now has one row per mailbox with separate First name, Last name and Email address fields, and an Address format dropdown (`first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`). The address fills in from the format and can be overwritten per row. Done in both panels; the bulk-allocation API also accepts `flast` and `firstlast`.
 
 **In progress / open threads:**
 - **Laravel backend port** (`apps/api-laravel`): only health, auth, users, API tokens and system are ported. Next per plan: providers + vault-backed secrets, then domains and DNS health, then the rest (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md, section 5).
