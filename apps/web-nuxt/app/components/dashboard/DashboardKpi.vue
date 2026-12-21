@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { IconName } from '~/utils/icons';
-defineProps<{ label: string; value: number | null; sub?: string; tone?: 'ok' | 'bad' | 'warn'; icon?: IconName; decimals?: number; suffix?: string }>();
+defineProps<{ label: string; value: number | null; sub?: string; tone?: 'ok' | 'bad' | 'warn'; icon?: IconName; decimals?: number; suffix?: string; to?: string }>();
+const NuxtLink = resolveComponent('NuxtLink');
 </script>
 
 <template>
-  <div :class="['card kpi', tone ?? '']" data-stagger>
-    <div class="kpi-label"><Icon v-if="icon" :name="icon" :size="14" />{{ label }}</div>
+  <component :is="to ? NuxtLink : 'div'" :to="to" :class="['card kpi', tone ?? '', { 'kpi-link': !!to }]" data-stagger>
+    <span v-if="icon" class="kpi-icon"><Icon :name="icon" :size="17" /></span>
+    <div class="kpi-label">{{ label }}</div>
     <div class="kpi-value"><CountUp :value="value" :decimals="decimals" :suffix="suffix" /></div>
     <div v-if="sub" class="kpi-sub">{{ sub }}</div>
-  </div>
+  </component>
 </template>

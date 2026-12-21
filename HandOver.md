@@ -132,6 +132,17 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-21: Dashboard redesign, light theme by default (committed and pushed to mvp1/nuxt-panel)
+- **Dashboard** rebuilt in both panels (`apps/web-nuxt/app/pages/index.vue`, `apps/web/src/pages/Dashboard.tsx`), same API data, no new endpoints:
+  - Greeting card with a one-sentence status and the two main actions (Add a domain, Create mailboxes; operators and up).
+  - **What to do next**: a list built from live counts (failed mailboxes, DNS problems, warnings, unchecked domains, first steps), most urgent first, each linking to the page that fixes it. Shows "Everything is working" when there is nothing to do.
+  - Number tiles are links to their pages and carry an icon. **Your mailboxes** card splits the total by state. **Getting set up** steps tick themselves from live data (step 4 cannot be detected, so it never ticks).
+  - DNS card reads "MX, receiving mail: 1 of 3 pass"; capacity card leads with free slots; filter bar has plain labels and a Clear filters button.
+  - Full mode keeps its eight tiles and the sending card.
+- **Theme**: light is now the default for anyone who has not picked a theme (`nuxt.config.ts` head script, `apps/web/index.html`). The Dark/Light switch still works and is remembered.
+- New styles under "Dashboard" in both `styles.css` files; `DashboardKpi.vue` takes an optional `to` link.
+- Checked: typecheck clean (API, React, Nuxt); Nuxt dashboard viewed in light, dark and phone width; React dashboard viewed in light. Only Mailbox mode was viewed; full mode was not opened in the browser. The API still serves the old React build until `npm run build` is run.
+
 ### 2026-12-21: Create mailboxes: one row per mailbox with separate fields and an address format (`10ed5cf`, pushed)
 - The Create mailboxes form no longer uses one text box of names. Each mailbox is a row with **First name**, **Last name** and **Email address** fields, plus "Add another" and remove. Both panels: `apps/web-nuxt/app/pages/provisioning.vue` and `apps/web/src/pages/Provisioning.tsx`; shared helper `addressFormat.ts` in each app.
 - New **Address format** dropdown: `first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`. The address fills in from the name and the format; typing in the address box overrides it for that row ("Use the format instead" goes back). Invalid or repeated addresses are marked on the row and block the Create button; the API still validates.

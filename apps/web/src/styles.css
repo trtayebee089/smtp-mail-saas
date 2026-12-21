@@ -288,3 +288,24 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 /* Create mailboxes: one row per mailbox (first name, last name, address, remove) */
 .mbx-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.7fr) 34px; gap: 8px; align-items: center; }
 @media (max-width: 720px) { .mbx-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; } .mbx-row > :nth-child(3) { grid-column: 1 / 3; grid-row: 2; } .mbx-row > span:nth-child(3) { display: none; } }
+
+/* ---------- Dashboard ---------- */
+.dash-hero { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 20px 22px; background: linear-gradient(115deg, var(--accent-soft), transparent 55%), var(--surface); }
+.dash-hero h2 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -.015em; }
+.dash-hero-sub { color: var(--text-2); margin-top: 4px; font-size: 14px; }
+.dash-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dash-toolbar .select { width: auto; max-width: 220px; }
+.dash-seg { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
+.kpi-link { display: block; color: inherit; transition: border-color .2s, transform .2s; }
+.kpi-link:hover { border-color: var(--accent); transform: translateY(-2px); }
+.kpi-icon { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.kpi.ok .kpi-icon { background: var(--ok-soft); color: var(--ok); } .kpi.warn .kpi-icon { background: var(--warn-soft); color: var(--warn); } .kpi.bad .kpi-icon { background: var(--bad-soft); color: var(--bad); }
+.kpi.bad .kpi-value { color: var(--bad); }
+.todo { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; color: inherit; background: var(--surface-2); }
+.todo.link { transition: border-color .2s, background .2s; } .todo.link:hover { border-color: var(--accent); background: var(--surface-3); }
+.todo-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--info-soft); color: var(--info); }
+.todo.bad .todo-icon { background: var(--bad-soft); color: var(--bad); } .todo.warn .todo-icon { background: var(--warn-soft); color: var(--warn); } .todo.ok .todo-icon { background: var(--ok-soft); color: var(--ok); }
+.todo-cta { flex: none; font-size: 12.5px; font-weight: 600; color: var(--accent-2); white-space: nowrap; }
+.statline { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.statline i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.step-card.done .step-n { background: var(--ok); }

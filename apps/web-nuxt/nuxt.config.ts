@@ -18,7 +18,7 @@ export default defineNuxtConfig({
       ],
       link: [{ rel: 'icon', href: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%236d7cff'/><path d='M7 11l9 6 9-6M7 11v10h18V11' stroke='white' stroke-width='2.2' fill='none' stroke-linejoin='round'/></svg>" }],
       // Apply the saved theme before first paint (same key as the React panel).
-      script: [{ innerHTML: "try { var t = localStorage.getItem('mi-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}", tagPosition: 'head' }],
+      script: [{ innerHTML: "var t; try { t = localStorage.getItem('mi-theme'); } catch (e) {} document.documentElement.dataset.theme = t || 'light';", tagPosition: 'head' }],
     },
   },
   devServer: { port: 5181 },

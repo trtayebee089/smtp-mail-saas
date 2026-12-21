@@ -29,6 +29,8 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Latest (2026-12-21, `10ed5cf`, pushed):** the Create mailboxes form now has one row per mailbox with separate First name, Last name and Email address fields, and an Address format dropdown (`first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`). The address fills in from the format and can be overwritten per row. Done in both panels; the bulk-allocation API also accepts `flast` and `firstlast`.
 
+**Also 2026-12-21 (committed and pushed to `mvp1/nuxt-panel`):** Dashboard redesigned in both panels (greeting and status line, "What to do next" list from live counts, linked number tiles, mailbox breakdown, self-ticking setup steps), and light is now the default theme.
+
 **In progress / open threads:**
 - **Laravel backend port** (`apps/api-laravel`): only health, auth, users, API tokens and system are ported. Next per plan: providers + vault-backed secrets, then domains and DNS health, then the rest (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md, section 5).
 - **Nuxt panel** (`apps/web-nuxt`): mailbox-mode pages ported (wave 1). Full-mode pages (Go-live, Reputation, Campaigns, Pilot, Suppressions) are placeholders. The API still serves the old React build (`apps/web/dist`).
@@ -73,6 +75,7 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 
 | Area | Feature | Status | Where |
 |---|---|---|---|
+| Dashboard | Greeting with status line, "What to do next" list from live counts, linked tiles, mailbox breakdown, setup steps, DNS and capacity cards; light theme by default, dark switch kept | ✅ | `pages/index.vue`, `Dashboard.tsx` |
 | Auth | Login/logout/me, session cookie `mi_session`, CSRF, roles viewer/operator/admin/owner, rate limits | ✅ L | `apps/api/src/auth`, `AuthController.php` |
 | Auth | Users management, API tokens (`Bearer mi_…`) | ✅ L | Settings page |
 | Security | Vault: AES-256-GCM, AAD bound to row, versioned keys, rotation CLI | ✅ L (vault only) | `lib/vault.ts`, `Support/Vault.php` |
@@ -230,4 +233,4 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 - **2026-11-27 → 12-10:** built M1–M7; HandOver.md + GitHub; Maildoso import; automatic domain setup; walkthrough recording with voiceover (simplified, then Kokoro voice); supervisor voice note → Mailbox mode plan and build; Hostinger deploy attempt (cancelled); "what tech stack?", "move to MySQL?".
 - **2026-12-11 → 16:** Laravel + Nuxt + MySQL migration plan; Nuxt panel wave 1; Laravel backend start; mail servers platform-only + SMTP settings card; Postfix/Dovecot VPS questions; multi-IP + mandatory SMTP settings; ran everything locally; committed and pushed (`4690dc3`).
 - **2026-12-17:** created this `CLAUDE.md` tracker.
-- **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page.
+- **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme.
