@@ -15,7 +15,7 @@ import { requestCreateBatch } from './provisioning.js';
  */
 
 export type Identity = { firstName?: string; lastName?: string; localPart?: string };
-export type Pattern = 'first.last' | 'first' | 'f.last' | 'firstl';
+export type Pattern = 'first.last' | 'flast' | 'firstlast' | 'first' | 'f.last' | 'firstl';
 
 const clean = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
 
@@ -24,6 +24,8 @@ export function localPartFor(id: Identity, pattern: Pattern): string | null {
   const f = clean(id.firstName ?? ''), l = clean(id.lastName ?? '');
   if (!f) return null;
   if (!l || pattern === 'first') return f;
+  if (pattern === 'flast') return `${f[0]}${l}`;
+  if (pattern === 'firstlast') return `${f}${l}`;
   return pattern === 'f.last' ? `${f[0]}.${l}` : pattern === 'firstl' ? `${f}${l[0]}` : `${f}.${l}`;
 }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ADDRESS_FORMATS } from '../addressFormat';
 import { api } from '../api';
 import { can, useMe } from '../App';
 import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
@@ -26,7 +27,7 @@ export function BulkAllocationCard({ onApplied }: { onApplied: () => void }) {
         <div className="grid g-2">
           <textarea className="textarea" rows={7} value={text} onChange={(e) => { setText(e.target.value); setPlan(null); }} placeholder={'Anna Lee\nMark Turner\n…'} />
           <div className="stack">
-            <Field label="Address pattern"><select className="select" value={pattern} onChange={(e) => { setPattern(e.target.value); setPlan(null); }}>{['first.last', 'first', 'f.last', 'firstl'].map((p) => <option key={p}>{p}</option>)}</select></Field>
+            <Field label="Address format"><select className="select" value={pattern} onChange={(e) => { setPattern(e.target.value); setPlan(null); }}>{ADDRESS_FORMATS.map((f) => <option key={f.value} value={f.value}>{f.value} ({f.example})</option>)}</select></Field>
             <Field label="Max new mailboxes per domain (optional)"><input className="input" type="number" min={1} value={maxPerDomain} onChange={(e) => { setMax(e.target.value); setPlan(null); }} /></Field>
             <label className="check"><input type="checkbox" checked={includeNotReady} onChange={(e) => { setInc(e.target.checked); setPlan(null); }} />Include domains whose DNS is not ready yet</label>
           </div>

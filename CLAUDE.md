@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-17 · active branch `mvp1/nuxt-panel` (same commit as `mvp1/milestone-1`: `4690dc3`)_
+_Last updated: 2026-12-21 · active branch `mvp1/nuxt-panel` (same commit as `mvp1/milestone-1`: `4690dc3`)_
 
 ---
 
@@ -27,6 +27,8 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Last done (2026-12-12 → pushed 2026-12-16, `4690dc3`):** own mail server supports several sending IPs (one fixed IP per domain, *not* rotation), mandatory postmaster/abuse addresses, delivery settings, and a VPS setup kit (`infra/mailserver/vps/`). Pushed to `mvp1/nuxt-panel` and fast-forwarded `mvp1/milestone-1` (the default branch, used as "main"; there is no `main`).
 
+**Latest (2026-12-21, not committed yet):** the Create mailboxes form now has one row per mailbox with separate First name, Last name and Email address fields, and an Address format dropdown (`first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`). The address fills in from the format and can be overwritten per row. Done in both panels; the bulk-allocation API also accepts `flast` and `firstlast`.
+
 **In progress / open threads:**
 - **Laravel backend port** (`apps/api-laravel`): only health, auth, users, API tokens and system are ported. Next per plan: providers + vault-backed secrets, then domains and DNS health, then the rest (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md, section 5).
 - **Nuxt panel** (`apps/web-nuxt`): mailbox-mode pages ported (wave 1). Full-mode pages (Go-live, Reputation, Campaigns, Pilot, Suppressions) are placeholders. The API still serves the old React build (`apps/web/dist`).
@@ -39,7 +41,7 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
 4. Wave 2 of the Nuxt panel, then serve the Nuxt build from the API and retire `apps/web`.
 
-**Known failing test:** `sending.test.ts` (unsubscribe) fails when `.env` has `PRODUCT_MODE=mailboxes`; pre-existing, not a regression. Last full run: 146 of 147 pass; Laravel: 16 pass.
+**Known failing test:** `sending.test.ts` (unsubscribe) fails when `.env` has `PRODUCT_MODE=mailboxes`; pre-existing, not a regression. Last full run (2026-12-21): 140 pass, 8 skipped, 1 known failure; Laravel: 16 pass.
 
 ---
 
@@ -89,6 +91,7 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | Maildoso | Inventory import via API (preview, active-only, names) | 🟡 needs PAT | `providers/maildoso.ts` |
 | Maildoso | Account creation | behind `allowCreate=false` (paid) | |
 | Mailboxes | Provisioning queue (create on provider, atomic capacity check, idempotent jobs) | ✅ | Create mailboxes page |
+| Mailboxes | Create form: one row per mailbox (first name, last name, address), address format dropdown (`first.last`, `flast`, …), address editable per row | ✅ | `provisioning.vue`, `Provisioning.tsx`, `addressFormat.ts` |
 | Mailboxes | Quick-add role addresses (hello, info, contact, sales, support); no random fake names | ✅ | |
 | Mailboxes | Bulk allocation across domains with free capacity | ✅ ⏸ | |
 | Mailboxes | SMTP probe: connect, TLS, AUTH (refuses creds without TLS); verify throttled 30/min | ✅ | `lib/smtpProbe.ts` |
@@ -227,3 +230,4 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 - **2026-11-27 → 12-10:** built M1–M7; HandOver.md + GitHub; Maildoso import; automatic domain setup; walkthrough recording with voiceover (simplified, then Kokoro voice); supervisor voice note → Mailbox mode plan and build; Hostinger deploy attempt (cancelled); "what tech stack?", "move to MySQL?".
 - **2026-12-11 → 16:** Laravel + Nuxt + MySQL migration plan; Nuxt panel wave 1; Laravel backend start; mail servers platform-only + SMTP settings card; Postfix/Dovecot VPS questions; multi-IP + mandatory SMTP settings; ran everything locally; committed and pushed (`4690dc3`).
 - **2026-12-17:** created this `CLAUDE.md` tracker.
+- **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page.

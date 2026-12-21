@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device, together with [CLAUDE.md](CLAUDE.md) (current work, feature inventory, decisions, skills and tools; loaded automatically by Claude Code). The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-12-17 · branch `mvp1/nuxt-panel` (= `mvp1/milestone-1`, `4690dc3`) · last feature work: several sending IPs, mandatory SMTP settings, VPS kit (see change log)_
+_Last updated: 2026-12-21 · branch `mvp1/nuxt-panel` (= `mvp1/milestone-1`, `4690dc3`) · last feature work: several sending IPs, mandatory SMTP settings, VPS kit (see change log)_
 
 ---
 
@@ -131,6 +131,13 @@ docs/            plan, milestone status, deploy guides
 ## Change log
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
+
+### 2026-12-21: Create mailboxes: one row per mailbox with separate fields and an address format (not committed yet)
+- The Create mailboxes form no longer uses one text box of names. Each mailbox is a row with **First name**, **Last name** and **Email address** fields, plus "Add another" and remove. Both panels: `apps/web-nuxt/app/pages/provisioning.vue` and `apps/web/src/pages/Provisioning.tsx`; shared helper `addressFormat.ts` in each app.
+- New **Address format** dropdown: `first.last`, `flast`, `firstlast`, `f.last`, `firstl`, `first`. The address fills in from the name and the format; typing in the address box overrides it for that row ("Use the format instead" goes back). Invalid or repeated addresses are marked on the row and block the Create button; the API still validates.
+- Quick-add role buttons add a row. Pasting several lines into a field adds one row per line, so a name list from a sheet still works.
+- API: `flast` and `firstlast` added to the bulk-allocation formats (`services/allocation.ts`, `routes/scale.ts`); the create-batch route is unchanged (it already takes `localPart`, `firstName`, `lastName`). New unit test for the formats.
+- Checked: typecheck (API, React, Nuxt) clean; `npm test` 140 pass, 8 skipped, 1 known failure (`sending.test.ts` unsubscribe, `PRODUCT_MODE=mailboxes`); Nuxt form checked in the browser (format change, custom address, duplicate warning). Not checked in the browser: the React form and multi-line paste. Left: commit and push when asked.
 
 ### 2026-12-17: CLAUDE.md project tracker
 - Added `CLAUDE.md` at the repo root, so another Claude account or device starts with the full picture. It holds what is in progress and next, a feature inventory with status (incl. what is ported to Laravel), run commands and ports for both stacks, the rules, a decisions log, blockers, the Maildoso API facts, the skills/plugins/tools used, and a session history.

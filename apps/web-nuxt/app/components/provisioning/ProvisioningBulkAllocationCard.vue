@@ -33,7 +33,7 @@ const unallocatedText = computed(() => plan.value?.unallocated.slice(0, 10).map(
       <div class="grid g-2">
         <textarea v-model="text" class="textarea" rows="7" :placeholder="'Anna Lee\nMark Turner\n…'" />
         <div class="stack">
-          <Field label="Address pattern"><select v-model="pattern" class="select"><option v-for="p in ['first.last', 'first', 'f.last', 'firstl']" :key="p">{{ p }}</option></select></Field>
+          <Field label="Address format"><select v-model="pattern" class="select"><option v-for="f in ADDRESS_FORMATS" :key="f.value" :value="f.value">{{ f.value }} ({{ f.example }})</option></select></Field>
           <Field label="Max new mailboxes per domain (optional)"><input v-model="maxPerDomain" class="input" type="number" min="1"></Field>
           <label class="check"><input v-model="includeNotReady" type="checkbox">Include domains whose DNS is not ready yet</label>
         </div>

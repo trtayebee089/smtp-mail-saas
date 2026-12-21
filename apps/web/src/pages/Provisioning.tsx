@@ -4,23 +4,15 @@ import { GrowBar, usePageEnter, CountUp } from '../anim';
 import { Link, useSearchParams } from 'react-router-dom';
 import { can, isMailboxMode, useMe } from '../App';
 import { BulkAllocationCard } from './scaleCards';
+import { ADDRESS_FORMATS, LOCAL_PART_RE, formatLocalPart, rowsFromText, tidyCustomAddress, type MailboxRow } from '../addressFormat';
 import { Drawer, Empty, Field, fmtAgo, Icon, Notice, Pill, useAction, useQuery } from '../ui';
 
 /** One-click role addresses (transparent, not invented personas). */
 const ROLE_ADDRESSES = ['hello', 'info', 'contact', 'sales', 'support'];
 
-/** Turns "First Last" lines (or bare local parts) into mailbox specs, using a chosen address pattern. */
-function parseNames(text: string, pattern: string) {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
-    if (line.includes('@')) line = line.split('@')[0];
-    const parts = line.split(/[\s,]+/).filter(Boolean);
-    if (parts.length === 1) return { localPart: parts[0].toLowerCase() };
-    const [first, ...rest] = parts; const last = rest.join(' ');
-    const f = first.toLowerCase().replace(/[^a-z0-9]/g, ''), l = last.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const localPart = pattern === 'first' ? f : pattern === 'f.last' ? `${f[0]}.${l}` : pattern === 'firstl' ? `${f}${l[0]}` : `${f}.${l}`;
-    return { localPart, firstName: first, lastName: last };
-  });
-}
+let rowSeq = 0;
+const newRow = (custom: string | null = null): MailboxRow => ({ id: ++rowSeq, first: '', last: '', custom });
+const isBlank = (r: MailboxRow) => !r.first.trim() && !r.last.trim() && !r.custom;
 
 export default function Provisioning() {
   const me = useMe();
@@ -32,18 +24,41 @@ export default function Provisioning() {
   const [openBatch, setOpenBatch] = useState<string | null>(null);
   const [params] = useSearchParams();
   const [domainId, setDomainId] = useState(params.get('domain') ?? ''); // preselected from "Next: create mailboxes"
-  const [names, setNames] = useState('');
-  const [pattern, setPattern] = useState('first.last');
+  const [rows, setRows] = useState<MailboxRow[]>(() => [newRow()]);
+  const [format, setFormat] = useState('first.last');
   const [dailyLimit, setDailyLimit] = useState('');
   const { run, busy } = useAction();
   const [lastResult, setLastResult] = useState<any>(null);
   usePageEnter(ref);
 
   const domain = domains.data?.items.find((d) => d.id === domainId);
-  const specs = useMemo(() => parseNames(names, pattern), [names, pattern]);
+  /** The address a row will get: the user's own text if they typed one, otherwise built from the name and the format. */
+  const addressOf = (r: MailboxRow) => r.custom ?? formatLocalPart(r.first, r.last, format);
+  const { specs, rowError } = useMemo(() => {
+    const rowError: Record<number, string> = {}; const seen = new Set<string>();
+    const filled = rows.filter((r) => addressOf(r));
+    for (const r of filled) {
+      const a = addressOf(r);
+      if (!LOCAL_PART_RE.test(a)) rowError[r.id] = 'Use a-z, 0-9 and . _ + - only, starting and ending with a letter or digit';
+      else if (seen.has(a)) rowError[r.id] = 'Same address as a row above';
+      seen.add(a);
+    }
+    return { rowError, specs: filled.map((r) => ({ localPart: addressOf(r), firstName: r.first.trim() || undefined, lastName: r.last.trim() || undefined })) };
+  }, [rows, format]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasErrors = Object.keys(rowError).length > 0;
+  const patchRow = (id: number, patch: Partial<MailboxRow>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const addRows = (extra: MailboxRow[]) => setRows((rs) => [...rs.filter((r) => !isBlank(r)), ...extra]);
+  const removeRow = (id: number) => setRows((rs) => { const left = rs.filter((r) => r.id !== id); return left.length ? left : [newRow()]; });
+  /** Pasting several lines (a name list from a sheet) fills one row per line. */
+  const onPaste = (e: React.ClipboardEvent) => {
+    const text = e.clipboardData.getData('text');
+    if (!/\r?\n/.test(text.trim())) return;
+    e.preventDefault();
+    addRows(rowsFromText(text, () => ++rowSeq));
+  };
   const free = domain ? domain.mailbox_capacity - domain.mailbox_count : 0;
   const submit = () => run(() => api('/api/provisioning/batches', { method: 'POST', body: { domainId, mailboxes: specs, dailyLimit: dailyLimit ? Number(dailyLimit) : undefined } }),
-    (r: any) => `${r.queued} mailbox(es) queued${r.rejected.length ? `, ${r.rejected.length} rejected` : ''}`).then((r) => { if (r) { setLastResult(r); setNames(''); batches.reload(); domains.reload(); } });
+    (r: any) => `${r.queued} mailbox(es) queued${r.rejected.length ? `, ${r.rejected.length} rejected` : ''}`).then((r) => { if (r) { setLastResult(r); setRows([newRow()]); batches.reload(); domains.reload(); } });
 
   return (
     <div className="page stack" ref={ref} style={{ gap: 18 }}>
@@ -59,17 +74,35 @@ export default function Provisioning() {
                 </select>
               </Field>
               <div className="grid g-2">
-                <Field label="Address pattern"><select className="select" value={pattern} onChange={(e) => setPattern(e.target.value)}>
-                  <option value="first.last">first.last</option><option value="first">first</option><option value="f.last">f.last</option><option value="firstl">firstl</option></select></Field>
+                <Field label="Address format" hint="How a name becomes the address"><select className="select" value={format} onChange={(e) => setFormat(e.target.value)}>
+                  {ADDRESS_FORMATS.map((f) => <option key={f.value} value={f.value}>{f.value} ({f.example})</option>)}</select></Field>
                 <Field label="Daily limit" hint="Provider default if blank"><input className="input" type="number" min={0} value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} /></Field>
               </div>
             </div>
-            <Field label={simple ? 'Who are the mailboxes for? One per line' : 'Sender names, one per line'} hint="&quot;Anna Lee&quot; becomes anna.lee@domain. A single word is used as-is, e.g. hello@domain. Real, identifiable sender names only.">
-              <textarea className="textarea" rows={7} value={names} onChange={(e) => setNames(e.target.value)} placeholder={'Anna Lee\nMark Turner\nsupport'} />
-            </Field>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="mbx-row small" style={{ color: 'var(--text-2)', fontWeight: 550 }}><span>First name</span><span>Last name</span><span>Email address</span><span /></div>
+              {rows.map((r, i) => (
+                <div key={r.id}>
+                  <div className="mbx-row">
+                    <input className="input" placeholder="Anna" aria-label={`First name, row ${i + 1}`} value={r.first} onChange={(e) => patchRow(r.id, { first: e.target.value })} onPaste={onPaste} />
+                    <input className="input" placeholder="Lee" aria-label={`Last name, row ${i + 1}`} value={r.last} onChange={(e) => patchRow(r.id, { last: e.target.value })} onPaste={onPaste} />
+                    <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                      <input className="input mono" style={{ minWidth: 0, flex: 1, borderColor: rowError[r.id] ? 'var(--bad)' : undefined }} placeholder="anna.lee" aria-label={`Email address, row ${i + 1}`}
+                        value={addressOf(r)} onChange={(e) => patchRow(r.id, { custom: tidyCustomAddress(e.target.value) || null })} onPaste={onPaste} />
+                      <span className="muted mono small nowrap">@{domain?.name ?? 'domain'}</span>
+                    </div>
+                    <button type="button" className="btn sm ghost" title="Remove this row" aria-label={`Remove row ${i + 1}`} onClick={() => removeRow(r.id)}><Icon.x /></button>
+                  </div>
+                  {rowError[r.id] ? <div className="small" style={{ color: 'var(--bad)', marginTop: 4 }}>{rowError[r.id]}</div>
+                    : r.custom && (r.first || r.last) ? <div className="small muted" style={{ marginTop: 4 }}>Your own address. <a href="#" onClick={(e) => { e.preventDefault(); patchRow(r.id, { custom: null }); }}>Use the format instead</a></div> : null}
+                </div>
+              ))}
+              <div className="small muted">The address fills in from the name and the format above. Type in the address box to write it your own way. Real, identifiable sender names only. Pasting a list of names adds one row per line.</div>
+            </div>
             <div className="row wrap small">
-              <span className="muted">Quick add:</span>
-              {ROLE_ADDRESSES.map((r) => <button key={r} type="button" className="btn sm ghost" onClick={() => setNames((t) => (t.trim() ? t.trim() + '\n' : '') + r)}>+ {r}</button>)}
+              <button type="button" className="btn sm" onClick={() => setRows((rs) => [...rs, newRow()])}><Icon.plus />Add another</button>
+              <span className="muted" style={{ marginLeft: 8 }}>Quick add:</span>
+              {ROLE_ADDRESSES.map((r) => <button key={r} type="button" className="btn sm ghost" onClick={() => addRows([newRow(r)])}>+ {r}</button>)}
             </div>
             {specs.length > 0 && domain && (
               <div className="row wrap small">
@@ -82,7 +115,7 @@ export default function Provisioning() {
             <div className="row">
               <span className="muted small">Queue: concurrency {sys.data?.provisioning.concurrency ?? '…'} · max {sys.data?.provisioning.ratePerMinute ?? '…'}/min · {sys.data?.provisioning.maxAttempts ?? '…'} attempts with backoff</span>
               <span className="spacer" />
-              <button className="btn primary" disabled={busy || !domainId || !specs.length || specs.length > free} onClick={submit}><Icon.rocket />{simple ? 'Create' : 'Provision'} {specs.length || ''} mailbox{specs.length === 1 ? '' : 'es'}</button>
+              <button className="btn primary" disabled={busy || !domainId || !specs.length || hasErrors || specs.length > free} onClick={submit}><Icon.rocket />{simple ? 'Create' : 'Provision'} {specs.length || ''} mailbox{specs.length === 1 ? '' : 'es'}</button>
             </div>
             {simple && lastResult?.queued > 0 && <Notice tone="info">{lastResult.queued} mailbox(es) are being created and tested; progress is shown below. When they show <b>Active</b>, go to <Link to="/mailboxes">Mailboxes</Link> to download the Instantly or Smartlead file, or send them straight to the tool.</Notice>}
             {lastResult?.rejected?.length > 0 && <Notice tone="warn"><b>Rejected:</b> {lastResult.rejected.map((r: any) => `${r.value} (${r.reason})`).join('; ')}</Notice>}

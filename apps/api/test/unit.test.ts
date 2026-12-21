@@ -171,3 +171,18 @@ describe('unsubscribe tokens and composition', () => {
     expect((m.headers as any)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   });
 });
+
+describe('address formats (bulk allocation)', () => {
+  it('builds the local part for every format, and a written address wins', async () => {
+    const { localPartFor } = await import('../src/services/allocation.js');
+    const id = { firstName: 'Anna', lastName: 'Lee' };
+    expect(localPartFor(id, 'first.last')).toBe('anna.lee');
+    expect(localPartFor(id, 'flast')).toBe('alee');
+    expect(localPartFor(id, 'firstlast')).toBe('annalee');
+    expect(localPartFor(id, 'f.last')).toBe('a.lee');
+    expect(localPartFor(id, 'firstl')).toBe('annal');
+    expect(localPartFor(id, 'first')).toBe('anna');
+    expect(localPartFor({ ...id, localPart: 'Anna.Sales' }, 'flast')).toBe('anna.sales');
+    expect(localPartFor({ firstName: 'Anna' }, 'flast')).toBe('anna');
+  });
+});

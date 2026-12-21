@@ -89,7 +89,7 @@ export async function registerScaleRoutes(app: FastifyInstance, opts: { reputati
   // ---- Bulk allocation ----
   const allocBody = z.object({
     identities: z.array(z.object({ firstName: z.string().max(100).optional(), lastName: z.string().max(100).optional(), localPart: z.string().max(64).optional() })).min(1).max(10000),
-    pattern: z.enum(['first.last', 'first', 'f.last', 'firstl']).default('first.last'),
+    pattern: z.enum(['first.last', 'flast', 'firstlast', 'first', 'f.last', 'firstl']).default('first.last'),
     maxPerDomain: z.number().int().min(1).max(1000).optional(), domainIds: z.array(uuid).max(5000).optional(), includeNotReady: z.boolean().default(false),
     label: z.string().max(200).optional(), dailyLimit: z.number().int().min(0).max(10000).optional(),
   });
