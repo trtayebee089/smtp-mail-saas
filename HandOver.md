@@ -3,7 +3,7 @@
 > **Living document.** It is updated after every piece of work: see the *Change log* at the bottom.
 > Read this first on a new device, together with [CLAUDE.md](CLAUDE.md) (current work, feature inventory, decisions, skills and tools; loaded automatically by Claude Code). The details are in `README.md` and `docs/`.
 
-_Last updated: 2026-12-22 · branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is one commit behind until fast-forwarded) · last work: Laravel port of the mail servers and domains modules, committed, not pushed (see change log)_
+_Last updated: 2026-12-22 · branch `mvp1/nuxt-panel` (`mvp1/milestone-1` fast-forwarded to match) · last work: Laravel port of the mail servers and domains modules, `06db775`, pushed (see change log)_
 
 ---
 
@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-22: Laravel port: domains and DNS health (committed 2026-12-22, not pushed)
+### 2026-12-22: Laravel port: domains and DNS health (`06db775`, pushed)
 - **Ported** (`apps/api-laravel`): `GET /api/domains` (search, status and provider filters, sorting, paging), `GET /api/domains/{id}` (with `dns_records`, `last_dns_run`, the fixed sending IPs), `GET /api/domains/{id}/health`, `POST /api/domains`, `POST /api/domains/import` (CSV), `PATCH` and `DELETE /api/domains/{id}`, `POST /api/domains/{id}/dns-check` and `POST /api/domains/dns-check` (queues one `CheckDomainDns` job per own domain). Same paths, roles, JSON and error shape as Fastify: viewers read, operators add and change, admins suspend and delete.
 - **Code**: `app/Support/Dns/` (`DnsLookup` interface, `SystemLookup` on `mikepultz/netdns2`, `DnsHealth` with the same statuses, wording and score as `lib/dnsHealth.ts`, `TemporaryDnsError`), `app/Services/Domains.php`, `app/Http/Controllers/DomainController.php`, `app/Jobs/CheckDomainDns.php`, `app/Support/Csv.php`, `app/Support/Rows.php`. Tests bind `dns.lookups` to `tests/Support/FakeDns.php`, so no test touches real DNS.
 - **New Composer package**: `mikepultz/netdns2` ^2.0. The migration plan names `pear/net_dns2`; that package is abandoned and points to this one (same library, same author).
@@ -140,9 +140,9 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
 - **Small differences from Fastify**: the domain list search is case-insensitive through MySQL's collation (was `ILIKE`); a CSV row with the wrong number of columns is refused with a 400 (as before), worded slightly differently.
 - **Verified**: `npm run test:laravel` → 56 passed, none skipped (40 before): 7 DNS unit tests ported from `unit.test.ts`, 9 domain API tests. Pint passes. Real lookups tried from the container against a public domain on both resolvers (records found, a missing name gives an empty answer, an unreachable resolver gives "pending"). In the browser (Nuxt on Laravel, port 5182): added a domain, saw the setup warning, ran the DNS check from the drawer (score 65, four records shown), then deleted the test domain from the dev database.
 - **Not verified**: CSV import and the bulk DNS check through the browser (tests only); the queue runs `sync` in dev, so no real background worker was exercised.
-- **Left**: push when asked. Next module: mailboxes and provisioning.
+- **Left**: nothing for this module. Next module: mailboxes and provisioning.
 
-### 2026-12-22: Laravel port: mail servers (providers) with vault-backed secrets (committed 2026-12-22, not pushed)
+### 2026-12-22: Laravel port: mail servers (providers) with vault-backed secrets (`06db775`, pushed)
 - **Ported** (`apps/api-laravel`): `GET /api/provider-kinds`, `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/{id}`, `PUT /api/providers/{id}/secret` (write-only, stored with `Support/Vault`), `POST /api/providers/{id}/health`. Same paths, roles (read: viewer, health: operator, change: owner), JSON and error shape as Fastify. Provider errors render as `provider_error` with 422 (permanent) or 502 (temporary).
 - **Code**: `app/Providers/Mail/` (`ProviderAdapter` interface, `ManualAdapter`, `MaildosoAdapter` on Laravel's HTTP client, `DovecotSqlAdapter` on PDO, `Registry`, `ProviderError`, `NotSupportedError`), `app/Services/Providers.php`, `ProviderController.php`, `app/Support/Validation.php` (domain, hostname and DNS-name checks).
 - **Own mail server adapter**: its database is still PostgreSQL, so the dev image gained `pdo_pgsql` (`infra/laravel/Dockerfile.dev`). It keeps the `{BLF-CRYPT}$2y$` hashes, never overwrites an existing user's password, and writes the sending IP pool and pause state like the Node adapter.
