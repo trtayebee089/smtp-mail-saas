@@ -19,7 +19,7 @@ import { runServerCheck } from '../src/services/mailServer.js';
 import { _setProbeOverrides } from '../src/services/mailboxes.js';
 import { createProvider, setProviderSecret } from '../src/services/providers.js';
 import { requestCreateBatch, runProvisioningJob } from '../src/services/provisioning.js';
-import { addSendingIp, moveDomainSendingIp } from '../src/services/sendingIps.js';
+import { addSendingIp, setDomainSendingIps, setSendingIpPaused } from '../src/services/sendingIps.js';
 import { actorFor, healthyDns, resetDb } from './helpers.js';
 
 /**
@@ -80,12 +80,15 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     await setProviderSecret(a, p.id, MAIL_DB);
     providerId = p.id;
     // The dev container defines transports ip1 and ip2 (SENDING_IPS in docker-compose.yml), told apart by HELO name.
+    await mailDb.query(`UPDATE mail_transport_state SET paused=false WHERE transport IN ('ip1','ip2')`).catch(() => undefined);
     ipIds.ip1 = (await addSendingIp(a, p.id, { ip: '192.0.2.1', transport: 'ip1', expectedPtr: 'out1.mailinfra.test' })).id;
     ipIds.ip2 = (await addSendingIp(a, p.id, { ip: '192.0.2.2', transport: 'ip2', expectedPtr: 'out2.mailinfra.test' })).id;
     domainId = (await createDomain(a, { name: DOMAIN, providerId: p.id, mailboxCapacity: 10 })).id;
   });
 
   afterAll(async () => {
+    // The dev transports ip1/ip2 are shared by every run: never leave one paused behind.
+    await mailDb.query(`UPDATE mail_transport_state SET paused=false WHERE transport IN ('ip1','ip2')`).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_users WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_domains WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.end();
@@ -202,7 +205,7 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     expect(first).toMatch(/out1\.mailinfra\.test/);
     expect(first).not.toMatch(/out2\.mailinfra\.test/);
 
-    await moveDomainSendingIp(actorFor(orgId, 'owner'), domainId, ipIds.ip2, 'e2e: move to ip2');
+    await setDomainSendingIps(actorFor(orgId, 'owner'), domainId, [ipIds.ip2], 'e2e: move to ip2');
     expect((await mailDb.query(`SELECT transport FROM mail_domains WHERE domain=$1`, [DOMAIN])).rows[0].transport).toBe('ip2');
     // Postfix caches the last routing result per sender+recipient inside its long-lived processes (up to ~100 s idle),
     // so a move applies to new sender/recipient pairs at once and to repeated ones within a couple of minutes.
@@ -210,6 +213,28 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     expect(second).toMatch(/out2\.mailinfra\.test/);
     expect(second).not.toMatch(/out1\.mailinfra\.test/);
   }, 90000);
+
+  it('refuses mail through a paused sending IP with a temporary error instead of sending it from another IP', async () => {
+    const owner = actorFor(orgId, 'owner');
+    // The domain is on ip2 alone after the move above. Give it a pool of two: alice always uses the same member.
+    await setDomainSendingIps(owner, domainId, [ipIds.ip1, ipIds.ip2], 'e2e: pool of two');
+    const which = async (n: number) => ((await sendOut(`pool${n}-${run}@outside.test`, `pool ${run} ${n}`)) ?? '').match(/out[12]\.mailinfra\.test/)?.[0];
+    const first = await which(1);
+    expect(first).toMatch(/^out[12]/);
+    expect(await which(2)).toBe(first); // stable per mailbox, no per-message rotation
+    const mine = first === 'out1.mailinfra.test' ? ipIds.ip1 : ipIds.ip2;
+
+    await setSendingIpPaused(owner, mine, true, 'e2e: pause the IP alice uses');
+    try {
+      // Postfix refuses the message with a temporary error, so the sending tool keeps it and retries later.
+      const err = await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: `held-${run}@outside.test`, subject: `held ${run}`, text: 'Must wait' }).then(() => null, (e) => e);
+      expect(err?.responseCode).toBe(450);
+      expect(String(err?.response)).toMatch(/sending IP of this mailbox is paused/);
+    } finally {
+      await setSendingIpPaused(owner, mine, false, '');
+    }
+    expect(await which(3)).toBe(first);
+  }, 120000);
 
   it('delivers postmaster@ and abuse@ of every domain to the platform postmaster', async () => {
     const subject = `postmaster ${run}`;

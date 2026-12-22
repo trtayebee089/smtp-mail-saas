@@ -18,9 +18,10 @@ const share = (n: number, total: number) => (total ? (n / total) * 100 : 0);
 type Todo = { tone: 'bad' | 'warn' | 'info' | 'ok'; icon: ReactNode; title: string; text: string; to?: string; cta?: string };
 
 /** What the user should do next, most urgent first. Every line comes from a live count. */
-function buildTodos(d: any, m: any): Todo[] {
+function buildTodos(d: any, m: any, pausedIps: any[] = []): Todo[] {
   const out: Todo[] = [];
   if (!d.total) out.push({ tone: 'info', icon: <Icon.globe size={16} />, title: 'Add your first domain', text: 'Type the domain name. The panel finds its DNS host and mail provider.', to: '/domains', cta: 'Add domain' });
+  if (pausedIps.length) out.push({ tone: 'bad', icon: <Icon.alert size={16} />, title: `${plural(pausedIps.length, 'sending IP')} paused`, text: `${pausedIps.map((i) => i.ip).join(', ')}: mail of the mailboxes on ${pausedIps.length === 1 ? 'it' : 'them'} is held back. Fix the cause, then resume.`, to: '/providers', cta: 'Open mail servers' });
   if (m.failed) out.push({ tone: 'bad', icon: <Icon.alert size={16} />, title: `${plural(m.failed, 'mailbox', 'mailboxes')} failed`, text: 'Open the mailbox to see which step failed, then retry.', to: '/mailboxes', cta: 'Review' });
   if (d.unhealthy) out.push({ tone: 'bad', icon: <Icon.dns size={16} />, title: `${plural(d.unhealthy, 'domain')} with DNS problems`, text: 'A required DNS record is missing or wrong. The DNS page shows exactly what to add.', to: '/dns', cta: 'Fix DNS' });
   if (m.warning) out.push({ tone: 'warn', icon: <Icon.alert size={16} />, title: `${plural(m.warning, 'mailbox', 'mailboxes')} with a warning`, text: 'They still work, but something should be checked.', to: '/mailboxes', cta: 'Review' });
@@ -57,7 +58,7 @@ export default function Dashboard() {
   const summary = !dom ? '' : !dom.total ? 'Nothing is set up yet. Start by adding your first domain.'
     : !mb.total ? `${plural(dom.total, 'domain')} connected. Next, create your first mailboxes.`
       : `${mb.active.toLocaleString()} of ${plural(mb.total, 'mailbox', 'mailboxes')} ready to use on ${plural(dom.total, 'domain')}.`;
-  const todos = dom ? buildTodos(dom, mb) : [];
+  const todos = dom ? buildTodos(dom, mb, data?.pausedSendingIps ?? []) : [];
   const steps = [
     { n: 1, t: 'Add your domain', d: 'Just type its name. The panel finds the rest.', to: '/domains', done: !!dom?.total },
     { n: 2, t: 'Add the DNS records', d: 'The panel shows exactly what to add, and checks it.', to: '/dns', done: !!dom?.active },

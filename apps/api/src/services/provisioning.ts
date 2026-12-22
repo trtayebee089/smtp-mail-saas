@@ -11,7 +11,7 @@ import { enqueueProvisioning } from '../queue/queues.js';
 import { audit, type Actor } from './audit.js';
 import { runDnsCheck } from './domains.js';
 import { recordProbe, runAuthProbe } from './mailboxes.js';
-import { bindDomainSendingIp } from './sendingIps.js';
+import { bindDomainSendingIps } from './sendingIps.js';
 
 /**
  * Provisioning workflow (one job = one mailbox):
@@ -235,16 +235,16 @@ export async function runProvisioningJob(jobId: string, opts: RunOptions): Promi
     if (job.mode === 'create') {
       if (!m.credential_id) throw new StepFailure('credentials', 'No pre-generated credential on mailbox', true);
       const password = await reveal(db, m.credential_id);
-      // Own mail server: the domain sends from one fixed IP, bound now if this is its first mailbox.
-      let domainTransport: string | null = null;
+      // Own mail server: the domain sends from its fixed pool of IPs, bound now if this is its first mailbox.
+      let domainTransports: string[] = [];
       if (provider.kind === 'dovecot_sql') {
-        const b = await bindDomainSendingIp(db, domain.id, provider.id);
-        domainTransport = b.transport;
-        await logStep(db, jobId, 'sending_ip', true, b.ip ? `${b.ip} (${b.transport})${b.newlyBound ? ', newly bound' : ''}` : 'server default IP');
+        const b = await bindDomainSendingIps(db, domain.id, provider.id);
+        domainTransports = b.transports;
+        await logStep(db, jobId, 'sending_ip', true, b.ips.length ? `${b.ips.join(', ')} (${b.transports.join(', ')})${b.newlyBound ? ', newly bound' : ''}` : 'server default IP');
       }
       let remote;
       try {
-        remote = await adapter.createMailbox({ email: m.email, firstName: m.first_name ?? m.local_part, lastName: m.last_name ?? '-', password, domainTransport });
+        remote = await adapter.createMailbox({ email: m.email, firstName: m.first_name ?? m.local_part, lastName: m.last_name ?? '-', password, domainTransports });
       } catch (e) {
         const perm = e instanceof ProviderError ? e.permanent : false;
         throw new StepFailure('provision', (e as Error).message, perm);

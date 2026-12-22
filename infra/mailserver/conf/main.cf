@@ -63,7 +63,8 @@ smtpd_soft_error_limit = 5
 smtpd_hard_error_limit = 10
 
 # ---- Outbound delivery ----
-# Each domain leaves through its own fixed IP and HELO name (transports generated from SENDING_IPS at start).
+# Each mailbox leaves through one fixed IP (and HELO name) of its domain's small fixed pool (transports generated
+# from SENDING_IPS at start). A paused IP defers its mail; it is never re-routed to another IP.
 # Domains with no transport use the default smtp transport: the server's primary IP and $myhostname.
 sender_dependent_default_transport_maps = pgsql:/etc/postfix/pgsql-sender-transport.cf
 # Be polite to receivers: modest parallelism per destination, back off on failures.

@@ -3,7 +3,7 @@ import { api } from '../api';
 import { usePageEnter } from '../anim';
 import { can, useMe } from '../App';
 import { DnsAccountsCard, ToolAccountsCard } from './accountCards';
-import { Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery } from '../ui';
+import { Field, fmtAgo, Icon, Modal, Notice, Pill, useAction, useQuery, PageHero } from '../ui';
 
 export default function Settings() {
   const me = useMe();
@@ -20,6 +20,7 @@ export default function Settings() {
 
   return (
     <div className="page stack" ref={ref} style={{ gap: 18 }}>
+      <PageHero icon={<Icon.gear size={20} />} title="Team and system settings" text="Manage who can sign in, API tokens and the tools this panel is connected to." />
       <div className="grid g-2">
         <div className="card" data-stagger>
           <div className="card-h"><Icon.gear /><h3>System configuration</h3><span className="spacer" /><span className="muted small">read-only · set via environment</span></div>
@@ -34,7 +35,7 @@ export default function Settings() {
         <div className="card" data-stagger>
           <div className="card-h"><Icon.shield /><h3>Security model</h3></div>
           <div className="card-b small stack" style={{ gap: 6 }}>
-            <div>• SMTP passwords and provider secrets are encrypted with AES-256-GCM, bound to their row, and rotated with <span className="mono">npm run keys:rotate</span>.</div>
+            <div>• SMTP passwords and provider secrets are encrypted with AES-256-GCM, bound to their row. The encryption keys can be rotated without downtime.</div>
             <div>• Sessions use httpOnly, SameSite=Strict cookies plus a CSRF token on every write.</div>
             <div>• Roles: viewer (read), operator (provision, test, pause), admin (providers, secrets, disable, users), owner (admins).</div>
             <div>• Every sensitive operation is written to the activity log with secrets redacted.</div>

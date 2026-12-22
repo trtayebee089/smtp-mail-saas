@@ -14,6 +14,7 @@ export const ICONS = {
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   refresh: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
   x: 'M6 6l12 12M18 6L6 18',
+  menu: 'M4 6h16M4 12h16M4 18h16',
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-4.3-4.3',
   play: 'M7 4l13 8-13 8V4z',
   pause: 'M8 5v14M16 5v14',

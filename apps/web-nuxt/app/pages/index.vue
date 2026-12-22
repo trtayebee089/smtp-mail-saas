@@ -39,6 +39,8 @@ const todos = computed<Todo[]>(() => {
   if (!dom.value) return [];
   const d = dom.value, m = mb.value, out: Todo[] = [];
   if (!d.total) out.push({ tone: 'info', icon: 'globe', title: 'Add your first domain', text: 'Type the domain name. The panel finds its DNS host and mail provider.', to: '/domains', cta: 'Add domain' });
+  const pausedIps: any[] = data.value?.pausedSendingIps ?? [];
+  if (pausedIps.length) out.push({ tone: 'bad', icon: 'alert', title: `${plural(pausedIps.length, 'sending IP')} paused`, text: `${pausedIps.map((i) => i.ip).join(', ')}: mail of the mailboxes on ${pausedIps.length === 1 ? 'it' : 'them'} is held back. Fix the cause, then resume.`, to: '/providers', cta: 'Open mail servers' });
   if (m.failed) out.push({ tone: 'bad', icon: 'alert', title: `${plural(m.failed, 'mailbox', 'mailboxes')} failed`, text: 'Open the mailbox to see which step failed, then retry.', to: '/mailboxes', cta: 'Review' });
   if (d.unhealthy) out.push({ tone: 'bad', icon: 'dns', title: `${plural(d.unhealthy, 'domain')} with DNS problems`, text: 'A required DNS record is missing or wrong. The DNS page shows exactly what to add.', to: '/dns', cta: 'Fix DNS' });
   if (m.warning) out.push({ tone: 'warn', icon: 'alert', title: `${plural(m.warning, 'mailbox', 'mailboxes')} with a warning`, text: 'They still work, but something should be checked.', to: '/mailboxes', cta: 'Review' });

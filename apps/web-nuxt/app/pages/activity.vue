@@ -10,6 +10,7 @@ const ACTIONS = ['auth', 'domain', 'mailbox', 'provisioning', 'provider', 'suppr
 
 <template>
   <div ref="root" class="page stack">
+    <PageHero icon="list" title="Who did what, and when" text="Every sensitive action is recorded here. Passwords and keys are never written to the log." />
     <div class="card" data-stagger>
       <div class="toolbar">
         <select v-model="f.action" class="select" @change="f.page = 1">

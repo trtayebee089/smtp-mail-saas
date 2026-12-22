@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, 
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, setCsrf, setUnauthorizedHandler } from './api';
 import { gsap, reducedMotion } from './anim';
-import { Icon, useToast } from './ui';
+import { BrandMark, Icon, useToast } from './ui';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Domains = lazy(() => import('./pages/Domains'));
@@ -89,6 +89,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const mailboxMode = isMailboxMode(me);
   const nav = mailboxMode ? NAV_MAILBOXES : NAV;
   const current = nav.find((n) => 'to' in n && (n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to))) as Extract<NavItem, { to: string }> | undefined;
+  const [menuOpen, setMenuOpen] = useState(false); // small screens: the sidebar is a drawer
+  useEffect(() => { setMenuOpen(false); }, [loc.pathname]);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'dark');
 
   // Sliding active indicator in the sidebar.
@@ -119,10 +121,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
+      <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark"><Icon.mail size={16} /></div>
-          <div><div className="brand-name">MailInfra</div><div className="brand-sub">{mailboxMode ? 'Mailbox setup · phase 1' : 'Internal control panel · MVP 1'}</div></div>
+          <BrandMark size={32} />
+          <div><div className="brand-name">MailVolt</div><div className="brand-sub">{mailboxMode ? 'Mailboxes for your domains' : 'Email infrastructure'}</div></div>
+          <button className="btn sm ghost menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}><Icon.x /></button>
         </div>
         <nav className="nav" ref={navRef}>
           <div ref={indRef} className="nav-indicator" />
@@ -140,7 +144,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       </aside>
       <main className="main">
         <header className="topbar">
-          <div><h1>{current?.title ?? 'MailInfra'}</h1><div className="crumb">{current?.crumb}</div></div>
+          <button className="btn sm ghost menu-btn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Icon.menu size={20} /></button>
+          <div><h1>{current?.title ?? 'MailVolt'}</h1><div className="crumb">{current?.crumb}</div></div>
         </header>
         <div className="content" ref={contentRef}>
           <Suspense fallback={<div className="row" style={{ padding: 30 }}><div className="spinner" /><span className="muted">Loading…</span></div>}>
@@ -201,8 +206,8 @@ function Login({ onDone }: { onDone: (u: Me) => void }) {
     <div className="login-wrap">
       <form ref={card} className="card login stack" onSubmit={submit}>
         <div className="brand" data-stagger style={{ padding: 0 }}>
-          <div className="brand-mark"><Icon.mail size={16} /></div>
-          <div><div className="brand-name">MailInfra</div><div className="brand-sub">Internal email infrastructure</div></div>
+          <BrandMark size={36} />
+          <div><div className="brand-name">MailVolt</div><div className="brand-sub">Sign in to your panel</div></div>
         </div>
         <div className="field" data-stagger><label>Email</label><input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></div>
         <div className="field" data-stagger><label>Password</label><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>

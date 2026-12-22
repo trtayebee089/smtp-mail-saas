@@ -106,9 +106,13 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      // The panel owns the domain → sending IP binding; a null transport never clears one already set.
-      await client.query(`INSERT INTO ${this.domainsTable} (domain, transport) VALUES ($1, $2)
-         ON CONFLICT (domain) DO UPDATE SET transport = COALESCE(EXCLUDED.transport, ${this.domainsTable}.transport)`, [domain, req.domainTransport ?? null]);
+      // The panel owns the domain → sending IP pool; an empty pool here never clears one already set.
+      const pool = this.checkTransports(req.domainTransports ?? []);
+      await client.query(`INSERT INTO ${this.domainsTable} (domain, transport, transports) VALUES ($1, $2, $3)
+         ON CONFLICT (domain) DO UPDATE SET
+           transport = COALESCE(EXCLUDED.transport, ${this.domainsTable}.transport),
+           transports = CASE WHEN cardinality(EXCLUDED.transports) > 0 THEN EXCLUDED.transports ELSE ${this.domainsTable}.transports END`,
+        [domain, pool[0] ?? null, pool]);
       // ON CONFLICT DO NOTHING: a retry never duplicates and never overwrites an existing user's password.
       await client.query(
         `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active) VALUES ($1,$2,$3,$4,true)
@@ -127,9 +131,22 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     }
   }
 
-  async setDomainTransport(domain: string, transport: string | null) {
-    if (transport !== null && !/^[a-z][a-z0-9_-]{0,19}$/.test(transport)) throw new ProviderError(`Invalid transport name "${transport}"`, true);
-    await this.run(`UPDATE ${this.domainsTable} SET transport=$2 WHERE domain=$1`, [domain.toLowerCase(), transport]);
+  private checkTransports(transports: string[]) {
+    if (transports.length > 4) throw new ProviderError('A domain can use at most 4 sending IPs', true);
+    for (const t of transports) if (!/^[a-z][a-z0-9_-]{0,19}$/.test(t)) throw new ProviderError(`Invalid transport name "${t}"`, true);
+    return transports;
+  }
+
+  /** `transport` (the first of the pool) is kept in step for mail servers still running the single-IP lookup. */
+  async setDomainTransports(domain: string, transports: string[]) {
+    const pool = this.checkTransports(transports);
+    await this.run(`UPDATE ${this.domainsTable} SET transport=$2, transports=$3 WHERE domain=$1`, [domain.toLowerCase(), pool[0] ?? null, pool]);
+  }
+
+  async setTransportPaused(transport: string, paused: boolean) {
+    this.checkTransports([transport]);
+    await this.run(`INSERT INTO mail_transport_state (transport, paused, changed_at) VALUES ($1, $2, now())
+                    ON CONFLICT (transport) DO UPDATE SET paused = EXCLUDED.paused, changed_at = now()`, [transport, paused]);
   }
 
   async listMailboxes() {

@@ -9,6 +9,8 @@ const nav = computed(() => (mailboxMode.value ? NAV_MAILBOXES : NAV).filter((n) 
 const restricted = (path: string) => [...NAV, ...NAV_MAILBOXES].find((n): n is NavLinkItem => 'to' in n && n.to !== '/' && path.startsWith(n.to) && !!n.min);
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to));
 const current = computed(() => nav.value.find((n): n is NavLinkItem => 'to' in n && isActive(n.to)));
+const menuOpen = ref(false); // small screens: the sidebar is a drawer
+watch(() => route.path, () => { menuOpen.value = false; });
 const theme = ref(typeof document !== 'undefined' ? document.documentElement.dataset.theme ?? 'dark' : 'dark');
 
 // Mailbox mode has no sending, pilot, go-live, suppression or reputation pages.
@@ -50,10 +52,12 @@ async function logout() {
 
 <template>
   <div class="shell">
-    <aside class="sidebar">
+    <div v-if="menuOpen" class="sidebar-backdrop" @click="menuOpen = false" />
+    <aside :class="['sidebar', { open: menuOpen }]">
       <div class="brand">
-        <div class="brand-mark"><Icon name="mail" :size="16" /></div>
-        <div><div class="brand-name">MailInfra</div><div class="brand-sub">{{ mailboxMode ? 'Mailbox setup · phase 1' : 'Internal control panel · MVP 1' }}</div></div>
+        <BrandMark :size="32" />
+        <div><div class="brand-name">MailVolt</div><div class="brand-sub">{{ mailboxMode ? 'Mailboxes for your domains' : 'Email infrastructure' }}</div></div>
+        <button class="btn sm ghost menu-close" aria-label="Close menu" @click="menuOpen = false"><Icon name="x" /></button>
       </div>
       <nav ref="navRef" class="nav">
         <div ref="indRef" class="nav-indicator" />
@@ -72,7 +76,8 @@ async function logout() {
     </aside>
     <main class="main">
       <header class="topbar">
-        <div><h1>{{ current?.title ?? 'MailInfra' }}</h1><div class="crumb">{{ current?.crumb }}</div></div>
+        <button class="btn sm ghost menu-btn" aria-label="Open menu" :aria-expanded="menuOpen" @click="menuOpen = true"><Icon name="menu" :size="20" /></button>
+        <div><h1>{{ current?.title ?? 'MailVolt' }}</h1><div class="crumb">{{ current?.crumb }}</div></div>
       </header>
       <div class="content"><slot /></div>
     </main>

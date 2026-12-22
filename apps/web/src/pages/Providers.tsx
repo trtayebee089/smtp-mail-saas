@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { usePageEnter } from '../anim';
 import { can, useMe } from '../App';
-import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, Seg, useAction, useQuery } from '../ui';
+import { Empty, Field, fmtAgo, Icon, Modal, Notice, Pill, Seg, useAction, useQuery, PageHero } from '../ui';
 
 const blank = {
   name: '', kind: 'manual', baseUrl: '', allowCreate: false, usersTable: '', domainsTable: '', mailHostname: '', mxPort: '',
@@ -46,6 +46,7 @@ export default function Providers() {
 
   return (
     <div className="page stack" ref={ref} style={{ gap: 18 }}>
+      <PageHero icon={<Icon.server size={20} />} title="Mail servers" text="The servers that host the mailboxes. Only the platform owner can see and change them." />
       <div className="row" data-stagger>
         <div className="muted small">Each provider is an adapter behind one interface. Business logic never calls a provider directly.</div>
         <span className="spacer" />

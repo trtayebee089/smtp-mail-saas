@@ -76,7 +76,8 @@ printf 'postmaster@%s %s\nabuse@%s %s\n' "$MAIL_HOSTNAME" "$POSTMASTER_ADDRESS" 
 
 # ---- Sending IPs: one Postfix transport per IP, each with its own source address and HELO name ----
 # SENDING_IPS="ip1:203.0.113.10:mail1.example.com ip2:203.0.113.11:mail2.example.com" (spaces or commas).
-# The panel binds each domain to one of these names (mail_domains.transport); the binding never changes by itself.
+# The panel binds each domain to a fixed pool of 1-4 of these names (mail_domains.transports); a mailbox always uses
+# the same one, the pool never changes by itself, and a paused name defers its mail instead of using another IP.
 # The HELO name must be the IP's PTR. In production the container needs host networking to bind public IPs.
 SENDING_IPS="${SENDING_IPS:-}"
 for entry in ${SENDING_IPS//,/ }; do

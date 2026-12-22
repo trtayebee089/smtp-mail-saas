@@ -6,8 +6,8 @@ defineProps<{ name: string }>();
 <template>
   <div class="page stack">
     <div class="card">
-      <Empty :title="`${name} is not in the Nuxt panel yet`" icon="info">
-        This full-mode page is still served by the React panel (<span class="mono">apps/web</span>). It will be ported in wave 2, after the pilot.
+      <Empty :title="`${name} is not available here yet`" icon="info">
+        This page is not part of this panel yet.
       </Empty>
     </div>
   </div>

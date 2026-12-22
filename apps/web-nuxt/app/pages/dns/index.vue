@@ -50,7 +50,7 @@ function autoLink() {
           <div v-for="m in MODES" :key="m" class="dns-mode"><span :class="['dot', MODE_LABEL[m]!.tone]" /><b>{{ counts[m] ?? 0 }}</b><span class="muted small">{{ MODE_TEXT[m] }}</span></div>
           <div v-if="undetected > 0" class="dns-mode"><span class="dot neutral" /><b>{{ undetected }}</b><span class="muted small">not detected yet</span></div>
         </div>
-        <div v-if="providers.data.value && !providers.data.value.domainConnect.configured" class="muted small" style="margin-top: 10px">Domain Connect is not set up for this panel yet (see docs/DNS_CONNECT.md). Detection still shows which hosts support it.</div>
+        <div v-if="providers.data.value && !providers.data.value.domainConnect.configured" class="muted small" style="margin-top: 10px">Domain Connect is not set up for this panel yet. Detection still shows which hosts support it.</div>
       </div>
     </div>
 

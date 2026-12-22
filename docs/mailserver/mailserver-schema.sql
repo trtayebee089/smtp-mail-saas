@@ -23,6 +23,20 @@ CREATE TABLE IF NOT EXISTS mail_users (
 ALTER TABLE mail_domains ADD COLUMN IF NOT EXISTS transport text
   CHECK (transport IS NULL OR transport ~ '^[a-z][a-z0-9_-]{0,19}$');
 
+-- ---- A small FIXED pool of sending IPs per domain (1 to 4 transports), set by the control panel. ----
+-- Each mailbox always leaves through the same member of its domain's pool (a stable hash of the address); there is
+-- no per-message rotation. Empty = use `transport` above (or the server's default IP).
+ALTER TABLE mail_domains ADD COLUMN IF NOT EXISTS transports text[] NOT NULL DEFAULT '{}'
+  CHECK (cardinality(transports) <= 4 AND array_to_string(transports, ',') ~ '^([a-z][a-z0-9_-]{0,19}(,[a-z][a-z0-9_-]{0,19})*)?$');
+
+-- A paused transport (for example a blocklisted IP): Postfix defers the mail of the mailboxes that leave through
+-- it. The mail is NOT sent from another IP. A row is flipped, never deleted (the provisioner has no DELETE).
+CREATE TABLE IF NOT EXISTS mail_transport_state (
+  transport   text PRIMARY KEY CHECK (transport ~ '^[a-z][a-z0-9_-]{0,19}$'),
+  paused      boolean NOT NULL DEFAULT false,
+  changed_at  timestamptz NOT NULL DEFAULT now()
+);
+
 -- ---- Aliases (forwarding), e.g. a customer's own postmaster@/abuse@. Without a row here, postmaster@ and abuse@
 -- of every active domain go to the platform's POSTMASTER_ADDRESS (RFC 5321 §4.5.1, RFC 2142). ----
 CREATE TABLE IF NOT EXISTS mail_aliases (
@@ -34,7 +48,7 @@ CREATE TABLE IF NOT EXISTS mail_aliases (
 
 -- Least-privilege role for the control panel:
 -- CREATE ROLE mailinfra_provisioner LOGIN PASSWORD '...';
--- GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases TO mailinfra_provisioner;
+-- GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mailinfra_provisioner;
 
 -- ---- Dovecot (dovecot-sql.conf.ext) ----
 -- driver = pgsql

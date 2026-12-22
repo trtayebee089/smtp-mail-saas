@@ -34,8 +34,8 @@ async function submit() {
   <div class="login-wrap">
     <form ref="card" class="card login stack" @submit.prevent="submit">
       <div class="brand" data-stagger style="padding: 0">
-        <div class="brand-mark"><Icon name="mail" :size="16" /></div>
-        <div><div class="brand-name">MailInfra</div><div class="brand-sub">Internal email infrastructure</div></div>
+        <BrandMark :size="36" />
+        <div><div class="brand-name">MailVolt</div><div class="brand-sub">Sign in to your panel</div></div>
       </div>
       <div class="field" data-stagger><label>Email</label><input v-model="email" class="input" type="email" autocomplete="username" required autofocus></div>
       <div class="field" data-stagger><label>Password</label><input v-model="password" class="input" type="password" autocomplete="current-password" required></div>

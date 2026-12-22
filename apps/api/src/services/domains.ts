@@ -21,7 +21,9 @@ export type DomainInput = {
 
 const SELECT_DOMAIN = `
   SELECT d.*, p.name AS provider_name, p.kind AS provider_kind,
-    (SELECT host(s.ip) FROM sending_ips s WHERE s.id = d.sending_ip_id) AS sending_ip,
+    (SELECT string_agg(host(s.ip), ', ' ORDER BY x.position) FROM domain_sending_ips x JOIN sending_ips s ON s.id = x.sending_ip_id WHERE x.domain_id = d.id) AS sending_ip,
+    coalesce((SELECT json_agg(json_build_object('id', s.id, 'ip', host(s.ip), 'transport', s.transport, 'paused', s.paused_at IS NOT NULL) ORDER BY x.position)
+              FROM domain_sending_ips x JOIN sending_ips s ON s.id = x.sending_ip_id WHERE x.domain_id = d.id), '[]') AS sending_ips,
     (SELECT count(*) FROM mailboxes m WHERE m.domain_id = d.id AND m.status <> 'disabled')::int AS mailbox_count,
     (SELECT count(*) FROM mailboxes m WHERE m.domain_id = d.id AND m.status = 'active')::int AS active_mailbox_count
   FROM domains d LEFT JOIN providers p ON p.id = d.provider_id`;

@@ -59,6 +59,7 @@ const reloadAll = () => { batches.reload(); domains.reload(); };
 
 <template>
   <div ref="root" class="page stack" style="gap: 18px">
+    <PageHero icon="rocket" title="New mailboxes in three steps" text="Pick a domain, enter the names and press Create. Each mailbox is created, tested and marked Active automatically." />
     <div class="grid g-3">
       <div v-if="can('operator')" class="card" data-stagger style="grid-column: span 2">
         <div class="card-h"><Icon name="rocket" /><h3>{{ simple ? 'Create mailboxes on a domain' : 'New provisioning batch' }}</h3></div>

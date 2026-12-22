@@ -73,7 +73,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const f = analyticsQuery.parse(req.query);
     const to = f.to ?? new Date(Date.now() + 60_000);
     const from = f.from ?? new Date(to.getTime() - 30 * 86400_000);
-    return dashboard(actor(req).orgId, { ...f, from, to });
+    const a = actor(req);
+    // Paused sending IPs are an owner matter (mail servers are platform-only); nobody else sees them.
+    const pausedIps = a.role === 'owner' ? await sendingIps.pausedSendingIps(a.orgId) : [];
+    return { ...(await dashboard(a.orgId, { ...f, from, to })), pausedSendingIps: pausedIps };
   });
   app.get('/api/capacity', viewer, async (req) => capacityReport(actor(req).orgId));
 
@@ -95,9 +98,14 @@ export async function registerRoutes(app: FastifyInstance) {
       active: z.boolean().optional(), expectedPtr: z.string().max(253).optional(), notes: z.string().max(500).nullable().optional() }).parse(req.body));
     return { ok: true };
   });
+  app.patch('/api/providers/:id/sending-pool', owner, async (req) =>
+    sendingIps.setSendingPoolSize(actor(req), idParam.parse(req.params).id, z.object({ size: z.number().int().min(1).max(sendingIps.MAX_POOL) }).parse(req.body).size));
+  app.post('/api/sending-ips/:id/pause', owner, async (req) =>
+    sendingIps.setSendingIpPaused(actor(req), idParam.parse(req.params).id, true, z.object({ reason: z.string().max(500) }).parse(req.body).reason));
+  app.post('/api/sending-ips/:id/resume', owner, async (req) => sendingIps.setSendingIpPaused(actor(req), idParam.parse(req.params).id, false, ''));
   app.post('/api/domains/:id/sending-ip', owner, async (req) => {
-    const b = z.object({ sendingIpId: uuid.nullable(), reason: z.string().max(500) }).parse(req.body);
-    return sendingIps.moveDomainSendingIp(actor(req), idParam.parse(req.params).id, b.sendingIpId, b.reason);
+    const b = z.object({ sendingIpIds: z.array(uuid).max(sendingIps.MAX_POOL).optional(), sendingIpId: uuid.nullable().optional(), reason: z.string().max(500) }).parse(req.body);
+    return sendingIps.setDomainSendingIps(actor(req), idParam.parse(req.params).id, b.sendingIpIds ?? (b.sendingIpId ? [b.sendingIpId] : []), b.reason);
   });
   app.post('/api/providers/:id/health', operator, async (req) => providers.providerHealth(actor(req), idParam.parse(req.params).id));
   app.post('/api/providers/:id/sync', owner, async (req) =>

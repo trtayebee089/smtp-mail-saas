@@ -89,7 +89,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .crumb { color: var(--muted); font-size: 12.5px; }
 .content { padding: 24px 28px 60px; max-width: 1480px; width: 100%; }
 .page { will-change: transform, opacity; }
-@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .sidebar { position: static; height: auto; } .content { padding: 16px; } .topbar { padding: 12px 16px; } }
 
 /* ---------- Cards ---------- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -309,3 +308,26 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 .statline { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .statline i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
 .step-card.done .step-n { background: var(--ok); }
+
+/* ---------- Shared page look (matches the Dashboard) ---------- */
+.brand-logo { display: block; flex: none; filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--accent) 30%, transparent)); }
+.card-h > svg:first-child { box-sizing: border-box; width: 28px; height: 28px; padding: 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); flex: none; }
+.t th { background: var(--surface-2); }
+.page-hero { padding: 16px 20px; }
+.page-hero h2 { font-size: 17px; }
+.page-hero .dash-hero-sub { font-size: 13.5px; max-width: 80ch; }
+.hero-icon { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: linear-gradient(135deg, var(--accent), #9b6dff); color: #fff; box-shadow: 0 8px 20px -8px var(--accent); }
+.empty > svg:first-child { box-sizing: content-box; padding: 12px; border-radius: 14px; background: var(--surface-3); color: var(--text-2); }
+
+/* ---------- Small screens: the menu is a drawer opened from the top bar ---------- */
+.menu-btn, .menu-close, .sidebar-backdrop { display: none; }
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar { position: fixed; top: 0; left: 0; bottom: 0; height: auto; width: min(290px, 86vw); z-index: 60; background: var(--surface); backdrop-filter: none; overflow-y: auto; transform: translateX(-102%); visibility: hidden; transition: transform .25s ease, visibility .25s; }
+  .sidebar.open { transform: none; visibility: visible; box-shadow: 30px 0 60px -20px rgba(0,0,0,.35); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 55; background: rgba(3,5,10,.45); backdrop-filter: blur(2px); }
+  .menu-btn, .menu-close { display: inline-flex; flex: none; padding: 0 8px; }
+  .menu-close { margin-left: auto; }
+  .content { padding: 16px; }
+  .topbar { padding: 10px 16px; }
+}

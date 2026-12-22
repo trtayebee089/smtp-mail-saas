@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { can, useMe } from '../App';
 import { ConnectPanel } from './connect';
 import { DkimKeys, DnsAutomation } from './domainDns';
-import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, ScoreRing, useAction, useQuery } from '../ui';
+import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, ScoreRing, useAction, useQuery, PageHero } from '../ui';
 
 const STATUSES = ['pending', 'configuring', 'active', 'warning', 'suspended', 'failed'];
 
@@ -30,6 +30,7 @@ export default function Domains() {
 
   return (
     <div className="page stack" ref={ref}>
+      <PageHero icon={<Icon.globe size={20} />} title="Your domains" text="Add a domain by its name. The panel finds its DNS host, registrar and mail provider, then tracks whether its DNS records are in place." />
       <div className="card" data-stagger>
         <div className="toolbar">
           <div className="row" style={{ position: 'relative' }}>

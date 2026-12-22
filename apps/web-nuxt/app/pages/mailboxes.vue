@@ -41,6 +41,7 @@ function bulkEnter(el: Element, done: () => void) { gsap.fromTo(el, { autoAlpha:
 
 <template>
   <div ref="root" class="page stack">
+    <PageHero icon="mail" title="Your mailboxes" text="Check each mailbox, open it for its connection settings, and send the ready ones to Instantly or Smartlead as a file or in one click." />
     <div class="card" data-stagger>
       <div class="toolbar">
         <div class="row" style="position: relative">

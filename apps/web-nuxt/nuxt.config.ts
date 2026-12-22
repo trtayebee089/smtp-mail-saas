@@ -10,13 +10,13 @@ export default defineNuxtConfig({
   css: ['~/assets/styles.css'],
   app: {
     head: {
-      title: 'Mail Infrastructure Control',
+      title: 'MailVolt',
       htmlAttrs: { lang: 'en' },
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1.0' },
         { name: 'color-scheme', content: 'dark light' },
       ],
-      link: [{ rel: 'icon', href: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%236d7cff'/><path d='M7 11l9 6 9-6M7 11v10h18V11' stroke='white' stroke-width='2.2' fill='none' stroke-linejoin='round'/></svg>" }],
+      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       // Apply the saved theme before first paint (same key as the React panel).
       script: [{ innerHTML: "var t; try { t = localStorage.getItem('mi-theme'); } catch (e) {} document.documentElement.dataset.theme = t || 'light';", tagPosition: 'head' }],
     },

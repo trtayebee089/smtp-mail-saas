@@ -57,7 +57,7 @@ export default function Dns() {
             ))}
             {undetected > 0 && <div className="dns-mode"><span className="dot neutral" /><b>{undetected}</b><span className="muted small">not detected yet</span></div>}
           </div>
-          {providers.data && !providers.data.domainConnect.configured && <div className="muted small" style={{ marginTop: 10 }}>Domain Connect is not set up for this panel yet (see docs/DNS_CONNECT.md). Detection still shows which hosts support it.</div>}
+          {providers.data && !providers.data.domainConnect.configured && <div className="muted small" style={{ marginTop: 10 }}>Domain Connect is not set up for this panel yet. Detection still shows which hosts support it.</div>}
         </div>
       </div>
 

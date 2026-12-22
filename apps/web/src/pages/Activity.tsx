@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { qs, type Paged } from '../api';
 import { usePageEnter, useRowsIn } from '../anim';
-import { Empty, fmtDate, Pager, useQuery } from '../ui';
+import { Empty, fmtDate, Pager, useQuery, PageHero, Icon } from '../ui';
 
 export default function Activity() {
   const ref = useRef<HTMLDivElement>(null);
@@ -12,6 +12,7 @@ export default function Activity() {
   useRowsIn(body, list.data?.page + ':' + f.action + f.actor);
   return (
     <div className="page stack" ref={ref}>
+      <PageHero icon={<Icon.list size={20} />} title="Who did what, and when" text="Every sensitive action is recorded here. Passwords and keys are never written to the log." />
       <div className="card" data-stagger>
         <div className="toolbar">
           <select className="select" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value, page: 1 })}>

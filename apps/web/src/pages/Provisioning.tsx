@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { can, isMailboxMode, useMe } from '../App';
 import { BulkAllocationCard } from './scaleCards';
 import { ADDRESS_FORMATS, LOCAL_PART_RE, formatLocalPart, rowsFromText, tidyCustomAddress, type MailboxRow } from '../addressFormat';
-import { Drawer, Empty, Field, fmtAgo, Icon, Notice, Pill, useAction, useQuery } from '../ui';
+import { Drawer, Empty, Field, fmtAgo, Icon, Notice, Pill, useAction, useQuery, PageHero } from '../ui';
 
 /** One-click role addresses (transparent, not invented personas). */
 const ROLE_ADDRESSES = ['hello', 'info', 'contact', 'sales', 'support'];
@@ -62,6 +62,7 @@ export default function Provisioning() {
 
   return (
     <div className="page stack" ref={ref} style={{ gap: 18 }}>
+      <PageHero icon={<Icon.rocket size={20} />} title="New mailboxes in three steps" text="Pick a domain, enter the names and press Create. Each mailbox is created, tested and marked Active automatically." />
       <div className="grid g-3">
         {can(me, 'operator') && <div className="card" data-stagger style={{ gridColumn: 'span 2' }}>
           <div className="card-h"><Icon.rocket /><h3>{simple ? 'Create mailboxes on a domain' : 'New provisioning batch'}</h3></div>

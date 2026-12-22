@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-21 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
+_Last updated: 2026-12-22 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -31,6 +31,12 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Also 2026-12-21 (committed and pushed to `mvp1/nuxt-panel`):** Dashboard redesigned in both panels (greeting and status line, "What to do next" list from live counts, linked number tiles, mailbox breakdown, self-ticking setup steps), and light is now the default theme.
 
+**Also 2026-12-21 (committed 2026-12-22, not pushed):** the panel is branded **MailVolt** (name in the UI only; repo, cookie and token names unchanged) with an SVG mark in `docs/brand/`; on small screens the menu is a drawer opened from the top bar; the other pages got a `PageHero` intro card and shared styles to match the Dashboard.
+
+**Also 2026-12-21 (committed 2026-12-22, not pushed):** deployment clean-up. Internal labels ("phase 1", "MVP 1", doc paths, React/Nuxt wording) are gone from both panels, and the Laravel seeder no longer creates a test user. Deploy scripts and migrations seed nothing. The local dev database still has test data.
+
+**Latest (2026-12-22, committed, not pushed):** sending IP **pool**. A domain on our own mail server can have a small fixed set of sending IPs (1 to 4, set per mail server; default 1 = as before). Each mailbox always sends from the same IP of its domain's set. A blocklisted IP is paused automatically: its mailboxes get a temporary 450 error, nothing is re-routed, and only the owner resumes it. The owner Dashboard lists paused IPs. Source of the idea: the Maildoso build guide (Google Doc, link in Claude memory `reference-maildoso-build-guide-doc`); its IP swapping, wide spreading and sender-domain rotation were refused.
+
 **In progress / open threads:**
 - **Laravel backend port** (`apps/api-laravel`): only health, auth, users, API tokens and system are ported. Next per plan: providers + vault-backed secrets, then domains and DNS health, then the rest (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md, section 5).
 - **Nuxt panel** (`apps/web-nuxt`): mailbox-mode pages ported (wave 1). Full-mode pages (Go-live, Reputation, Campaigns, Pilot, Suppressions) are placeholders. The API still serves the old React build (`apps/web/dist`).
@@ -43,13 +49,13 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
 4. Wave 2 of the Nuxt panel, then serve the Nuxt build from the API and retire `apps/web`.
 
-**Known failing test:** `sending.test.ts` (unsubscribe) fails when `.env` has `PRODUCT_MODE=mailboxes`; pre-existing, not a regression. Last full run (2026-12-21): 140 pass, 8 skipped, 1 known failure; Laravel: 16 pass.
+**Known failing test:** `sending.test.ts` (unsubscribe) fails when `.env` has `PRODUCT_MODE=mailboxes`; pre-existing, not a regression. Last full run (2026-12-22, mail server container running so nothing skipped): 153 pass, 1 known failure; Laravel: 16 pass.
 
 ---
 
 ## 2. What the project is
 
-**MailInfra**: an internal control panel (later a SaaS) for our own email infrastructure, replacing/supplementing **Maildoso** (300 live mailboxes, 30 domains × 10; plus a 1,000-mailbox / 100-domain export). Users connect their domains, create the mailboxes they need, and get SMTP/IMAP settings (or a ready file / API push) for **Instantly, Smartlead** and similar tools. Users never see or pick the mail provider; mail servers are platform-owner only.
+**MailInfra** (shown in the panel as **MailVolt** since 2026-12-21): an internal control panel (later a SaaS) for our own email infrastructure, replacing/supplementing **Maildoso** (300 live mailboxes, 30 domains × 10; plus a 1,000-mailbox / 100-domain export). Users connect their domains, create the mailboxes they need, and get SMTP/IMAP settings (or a ready file / API push) for **Instantly, Smartlead** and similar tools. Users never see or pick the mail provider; mail servers are platform-owner only.
 
 **Agreed priority:** Infrastructure → Mailbox provisioning → Internal campaign usage → Measurement → Scaling → SaaS.
 **The SaaS layer** (sign-up, workspaces per customer, plans, billing) is **on hold until the pilot gives a Go verdict. Ask before starting it.**
@@ -76,6 +82,7 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | Area | Feature | Status | Where |
 |---|---|---|---|
 | Dashboard | Greeting with status line, "What to do next" list from live counts, linked tiles, mailbox breakdown, setup steps, DNS and capacity cards; light theme by default, dark switch kept | ✅ | `pages/index.vue`, `Dashboard.tsx` |
+| Shell | MailVolt brand and mark, menu drawer on small screens, `PageHero` intro card on every page | ✅ | `layouts/default.vue`, `App.tsx`, `BrandMark`, `PageHero` |
 | Auth | Login/logout/me, session cookie `mi_session`, CSRF, roles viewer/operator/admin/owner, rate limits | ✅ L | `apps/api/src/auth`, `AuthController.php` |
 | Auth | Users management, API tokens (`Bearer mi_…`) | ✅ L | Settings page |
 | Security | Vault: AES-256-GCM, AAD bound to row, versioned keys, rotation CLI | ✅ L (vault only) | `lib/vault.ts`, `Support/Vault.php` |
@@ -89,7 +96,8 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | DNS | DKIM key generation (public part in panel, private via `npm run dkim:export`) | ✅ | `services/dkim.ts` |
 | Mail servers | Providers: `manual`, `maildoso`, `dovecot_sql` (own server); owner-only; default provider | ✅ | Mail servers page |
 | Mail servers | Own server: Postfix/Dovecot/OpenDKIM, deployment check (open relay, TLS, AUTH, PTR) | ✅ local · 🟡 prod | `infra/mailserver`, `docs/mailserver/DEPLOY.md` |
-| Mail servers | Several sending IPs: one fixed IP per domain, least-loaded binding, owner "Move…" with reason | ✅ local | Sending IPs card |
+| Mail servers | Several sending IPs: a fixed pool of 1 to 4 IPs per domain (default 1), least-loaded binding, each mailbox always on the same IP, owner "Change…" with reason | ✅ local | Sending IPs card, `services/sendingIps.ts` |
+| Mail servers | Blocklisted sending IP is paused (450 at submission, no re-routing, manual resume refused while listed); IP blocklist sweep also runs in Mailbox mode; paused IPs on the owner Dashboard | ✅ local | `services/reputation.ts`, `pgsql-sender-transport.cf` |
 | Mail servers | Mandatory settings: postmaster@/abuse@, unknown sender domains refused, bounce lifetime 2 days | ✅ local | `infra/mailserver` |
 | Maildoso | Inventory import via API (preview, active-only, names) | 🟡 needs PAT | `providers/maildoso.ts` |
 | Maildoso | Account creation | behind `allowCreate=false` (paid) | |
@@ -154,7 +162,7 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 - **Never write DNS automatically.** Writes need the owner to enable them, an approved plan or confirmed edit, are logged and can be rolled back. Never overwrite SPF/DKIM/DMARC; SPF is merged.
 - **Never expose SMTP passwords** in tables, logs, API responses or the console. Encrypted at rest. Exceptions: owner-only export with `INCLUDE PASSWORDS`, admin Reveal (both audited without values).
 - Credential files never go into git (`*.csv` ignored).
-- **No IP rotation / switching to dodge limits**, no filter evasion, no fake engagement, no fake sender identities, no sending to opted-out recipients. Multi-IP = one fixed IP per domain.
+- **No IP rotation / switching to dodge limits**, no filter evasion, no fake engagement, no fake sender identities, no sending to opted-out recipients. Multi-IP = a fixed pool of at most 4 IPs per domain, each mailbox always on the same IP; no per-message rotation, a listed IP is paused (never swapped for a spare, its mail never re-routed), no sender-domain rotation.
 - If an API or credential is missing, build the adapter and document the blocker. **Never simulate success** or show fake metrics.
 - Maildoso creation uses paid quota: stays `allowCreate=false` unless explicitly approved.
 - Tests use only `*_test` databases (the dev mail container serves `mailserver_dev`).
@@ -178,6 +186,7 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 | 2026-12-11 | Move to Laravel 13 + Nuxt 4 + MySQL 8.4, Laravel in Docker (local XAMPP PHP is 8.2) | user |
 | 2026-12-11 | Mail servers are platform-only; users get SMTP settings per mailbox | user |
 | 2026-12-12 | "IP rotation" built as one fixed sending IP per domain (rotation = evasion, refused) | user / project rules |
+| 2026-12-22 | One IP per domain widened to a fixed pool of 1 to 4 IPs per domain with pause-on-listing, after the Maildoso build guide. Refused from that guide: auto-swapping listed IPs for spares, spreading over many networks, sender-domain rotation, generated warm-up replies | user ("Build the pool") / project rules |
 
 ---
 
@@ -233,4 +242,5 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 - **2026-11-27 → 12-10:** built M1–M7; HandOver.md + GitHub; Maildoso import; automatic domain setup; walkthrough recording with voiceover (simplified, then Kokoro voice); supervisor voice note → Mailbox mode plan and build; Hostinger deploy attempt (cancelled); "what tech stack?", "move to MySQL?".
 - **2026-12-11 → 16:** Laravel + Nuxt + MySQL migration plan; Nuxt panel wave 1; Laravel backend start; mail servers platform-only + SMTP settings card; Postfix/Dovecot VPS questions; multi-IP + mandatory SMTP settings; ran everything locally; committed and pushed (`4690dc3`).
 - **2026-12-17:** created this `CLAUDE.md` tracker.
-- **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme.
+- **2026-12-22:** ran the project; reviewed the Maildoso build guide (Google Doc) and built the fixed sending IP pool with pause-on-listing.
+- **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme; other pages matched to it, small-screen menu fixed, MailVolt brand and logo.

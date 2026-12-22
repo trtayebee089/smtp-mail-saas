@@ -56,6 +56,7 @@ const kindDescription = computed(() => kinds.data.value?.find((k) => k.kind === 
 
 <template>
   <div ref="root" class="page stack" style="gap: 18px">
+    <PageHero icon="server" title="Mail servers" text="The servers that host the mailboxes. Only the platform owner can see and change them." />
     <div class="row" data-stagger>
       <div class="muted small">Where mailboxes are created. Only the platform owner sees this page: users add domains and mailboxes, and new domains go to the <b>default</b> server unless their MX already points at another one.</div>
       <span class="spacer" />

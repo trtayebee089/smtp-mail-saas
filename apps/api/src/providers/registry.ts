@@ -38,5 +38,5 @@ export async function loadProvider(id: string, orgId: string, db: Db = getPool()
 export const PROVIDER_KINDS: Array<{ kind: ProviderKind; label: string; description: string }> = [
   { kind: 'manual', label: 'Manual / existing provider', description: 'Register mailboxes created elsewhere (with credentials) and verify them. Never creates anything.' },
   { kind: 'maildoso', label: 'Maildoso API', description: 'Look up, sync and (only when explicitly enabled) create Maildoso SMTP mailboxes through the REST API.' },
-  { kind: 'dovecot_sql', label: 'Self-hosted Postfix + Dovecot', description: 'Create virtual users in our own mail server database (audit Phase 1 infrastructure).' },
+  { kind: 'dovecot_sql', label: 'Self-hosted Postfix + Dovecot', description: 'Create virtual users in our own mail server database.' },
 ];

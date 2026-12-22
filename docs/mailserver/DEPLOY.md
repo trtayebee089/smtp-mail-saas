@@ -46,7 +46,9 @@ It installs Docker, the firewall (22, 25, 587, 993, 80), automatic security upda
 
 ## Several sending IPs
 
-Each domain sends from **one fixed IP**. The panel binds a domain to the active IP with the fewest domains when its first mailbox is created, and the binding then stays. This keeps every domain's reputation tied to one IP and one HELO name, which is what receivers expect.
+Each domain sends from a **small fixed pool of IPs** (1 to 4; the default is 1, which is one fixed IP per domain). The panel binds a domain to the active IPs with the fewest domains when its first mailbox is created, and the pool then stays. Inside the pool **every mailbox always leaves through the same IP** (a stable hash of its address), so each mailbox keeps one IP and one HELO name.
+
+Set the pool size per mail server in the panel: Mail servers → your server → **Sending IPs → IPs per new domain**. It applies to domains that get their IPs from then on. Use IPs on hosts that allow this kind of mail, each with its own PTR, all published in one SPF record under a domain you own openly.
 
 1. Add the IP to the host's network interface (netplan; your VPS provider documents how) and set its PTR to its own hostname, for example `mail2.example.com`, with an A record back to the IP.
 2. In the panel: Mail servers → your server → **Sending IPs → Add IP** (IP, a short name such as `ip2`, the PTR hostname).
@@ -54,12 +56,15 @@ Each domain sends from **one fixed IP**. The panel binds a domain to the active 
 4. Publish the SPF record the panel shows, so every domain's `include:` covers all IPs.
 5. **Run check**: it now checks the reverse DNS of every IP.
 
-What it deliberately does **not** do:
-- **No per-message or per-mailbox rotation**, and nothing moves a domain automatically. Spreading one sender over many IPs, or moving a listed sender to a clean IP, is how spam filters get evaded; receivers treat it as such.
-- **Stop new domains** on an IP only stops new bindings; its domains keep sending through it.
-- **Moving a domain** is owner-only, needs a reason (kept in the activity log), and is refused while the domain itself is on a blocklist. A move reaches new sender/recipient pairs at once and repeated ones within about two minutes (Postfix caches the last routing result per pair).
+**A blocklisted IP is paused.** The panel checks every named IP against the blocklists; a new listing pauses that IP on the mail server (`REPUTATION_AUTO_PAUSE`, on by default) and shows it on the owner's Dashboard. While an IP is paused, the mailboxes on it get `450 4.7.1 The sending IP of this mailbox is paused` at submission, so the sending tool keeps the mail and retries. The other mailboxes of the domain keep sending through their own IP. Resuming is a manual owner step and is refused while the IP is still listed.
 
-Existing installations: rerun `docs/mailserver/mailserver-schema.sql` and the grants in `roles.sql` on the mail-server database (both are safe to run again), then set `POSTMASTER_ADDRESS` and restart the container. It refuses to start without it.
+What it deliberately does **not** do:
+- **No per-message rotation**, and nothing changes a domain's pool automatically. Spreading one sender thinly over many IPs, or moving a listed sender to a clean IP, is how spam filters get evaded; receivers treat it as such. The pool is capped at 4.
+- **No re-routing and no spare IPs.** Mail of a paused IP is not sent through the other IPs of the pool, and no fresh IP is swapped in.
+- **Stop new domains** on an IP only stops new bindings; its domains keep sending through it.
+- **Changing a domain's IPs** is owner-only, needs a reason (kept in the activity log), and is refused while the domain itself is on a blocklist. A paused IP cannot be added to a pool. A change reaches new sender/recipient pairs at once and repeated ones within about two minutes (Postfix caches the last routing result per pair).
+
+Existing installations: rerun `docs/mailserver/mailserver-schema.sql` and the grants in `roles.sql` on the mail-server database (both are safe to run again; the grants now include `mail_transport_state`), then set `POSTMASTER_ADDRESS` and restart the container. It refuses to start without it.
 
 ## 1. Before you start (blockers from the audit, §4A)
 

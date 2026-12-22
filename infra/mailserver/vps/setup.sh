@@ -116,8 +116,8 @@ ALTER ROLE mail_reader PASSWORD :'reader';
 ALTER ROLE mailinfra_provisioner PASSWORD :'prov';
 GRANT CONNECT ON DATABASE mailserver TO mail_reader, mailinfra_provisioner;
 GRANT USAGE ON SCHEMA public TO mail_reader, mailinfra_provisioner;
-GRANT SELECT ON mail_domains, mail_users, mail_aliases TO mail_reader;
-GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases TO mailinfra_provisioner;
+GRANT SELECT ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mail_reader;
+GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mailinfra_provisioner;
 SQL
 ok "schema applied; roles mail_reader (read-only) and mailinfra_provisioner (no DELETE)"
 

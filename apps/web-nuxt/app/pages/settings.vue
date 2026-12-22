@@ -25,6 +25,7 @@ const copyToken = () => navigator.clipboard?.writeText(shownToken.value ?? '');
 
 <template>
   <div ref="root" class="page stack" style="gap: 18px">
+    <PageHero icon="gear" title="Team and system settings" text="Manage who can sign in, API tokens and the tools this panel is connected to." />
     <div class="grid g-2">
       <div class="card" data-stagger>
         <div class="card-h"><Icon name="gear" /><h3>System configuration</h3><span class="spacer" /><span class="muted small">read-only · set via environment</span></div>
@@ -41,7 +42,7 @@ const copyToken = () => navigator.clipboard?.writeText(shownToken.value ?? '');
       <div class="card" data-stagger>
         <div class="card-h"><Icon name="shield" /><h3>Security model</h3></div>
         <div class="card-b small stack" style="gap: 6px">
-          <div>• SMTP passwords and provider secrets are encrypted with AES-256-GCM, bound to their row, and rotated with <span class="mono">npm run keys:rotate</span>.</div>
+          <div>• SMTP passwords and provider secrets are encrypted with AES-256-GCM, bound to their row. The encryption keys can be rotated without downtime.</div>
           <div>• Sessions use httpOnly, SameSite=Strict cookies plus a CSRF token on every write.</div>
           <div>• Roles: viewer (read), operator (provision, test, pause), admin (providers, secrets, disable, users), owner (admins).</div>
           <div>• Every sensitive operation is written to the activity log with secrets redacted.</div>

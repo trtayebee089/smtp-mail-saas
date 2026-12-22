@@ -3,7 +3,7 @@ import { api, qs, type Paged } from '../api';
 import { useRowsIn, usePageEnter, gsap } from '../anim';
 import { can, useMe } from '../App';
 import { SendToToolModal } from './accountCards';
-import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, useAction, useQuery } from '../ui';
+import { CsvInput, Drawer, Empty, Field, fmtAgo, fmtDate, Icon, ImportResults, Modal, Notice, Pager, Pill, useAction, useQuery, PageHero } from '../ui';
 
 const STATUSES = ['pending', 'provisioning', 'active', 'testing', 'warning', 'failed', 'paused', 'disabled'];
 
@@ -41,6 +41,7 @@ export default function Mailboxes() {
 
   return (
     <div className="page stack" ref={ref}>
+      <PageHero icon={<Icon.mail size={20} />} title="Your mailboxes" text="Check each mailbox, open it for its connection settings, and send the ready ones to Instantly or Smartlead as a file or in one click." />
       <div className="card" data-stagger>
         <div className="toolbar">
           <div className="row" style={{ position: 'relative' }}>

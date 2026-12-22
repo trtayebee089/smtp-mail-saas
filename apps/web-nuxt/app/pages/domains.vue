@@ -26,6 +26,7 @@ function checkDns() {
 
 <template>
   <div ref="root" class="page stack">
+    <PageHero icon="globe" title="Your domains" text="Add a domain by its name. The panel finds its DNS host, registrar and mail provider, then tracks whether its DNS records are in place." />
     <div class="card" data-stagger>
       <div class="toolbar">
         <div class="row" style="position: relative">

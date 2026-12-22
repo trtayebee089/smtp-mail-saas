@@ -17,13 +17,18 @@ function startEdit() {
 }
 const AUTH_TYPES = ['mx', 'spf', 'dkim', 'dmarc'] as const;
 
-// Owner only: move the domain to another sending IP of its mail server (audited, with a reason; refused while listed).
+// Owner only: change the domain's fixed set of sending IPs on its mail server (audited, with a reason; refused while listed).
+const MAX_POOL = 4;
 const moving = ref(false);
-const move = ref<{ ipId: string; reason: string }>({ ipId: '', reason: '' });
+const move = ref<{ ipIds: string[]; reason: string }>({ ipIds: [], reason: '' });
 const ipList = useQuery<any>(() => (moving.value && d.value?.provider_id ? `/api/providers/${d.value.provider_id}/sending-ips` : null));
-function openMove() { move.value = { ipId: '', reason: '' }; moving.value = true; }
-const doMove = () => run(() => api(`/api/domains/${props.id}/sending-ip`, { method: 'POST', body: { sendingIpId: move.value.ipId || null, reason: move.value.reason } }),
-  (r: any) => `${r.domain} now sends from ${r.to ?? 'the server default IP'}`).then((r) => { if (r) { moving.value = false; after(); } });
+function openMove() { move.value = { ipIds: (d.value?.sending_ips ?? []).map((i: any) => i.id), reason: '' }; moving.value = true; }
+function togglePick(id: string) {
+  const cur = move.value.ipIds;
+  move.value.ipIds = cur.includes(id) ? cur.filter((x) => x !== id) : cur.length < MAX_POOL ? [...cur, id] : cur;
+}
+const doMove = () => run(() => api(`/api/domains/${props.id}/sending-ip`, { method: 'POST', body: { sendingIpIds: move.value.ipIds, reason: move.value.reason } }),
+  (r: any) => `${r.domain} now sends from ${r.to.length ? r.to.join(', ') : 'the server default IP'}`).then((r) => { if (r) { moving.value = false; after(); } });
 </script>
 
 <template>
@@ -69,8 +74,14 @@ const doMove = () => run(() => api(`/api/domains/${props.id}/sending-ip`, { meth
           <template v-if="can('owner')">
             <dt>Mail server</dt><dd>{{ d.provider_name ?? '—' }} <span v-if="d.provider_kind" class="tag">{{ d.provider_kind }}</span></dd>
             <template v-if="d.provider_kind === 'dovecot_sql'">
-              <dt>Sending IP</dt>
-              <dd class="row"><span class="mono">{{ d.sending_ip ?? 'server default' }}</span><span class="spacer" /><button class="btn sm ghost" @click="openMove">Move…</button></dd>
+              <dt>Sending IPs</dt>
+              <dd class="row wrap">
+                <template v-if="d.sending_ips?.length">
+                  <span v-for="ip in d.sending_ips" :key="ip.id" class="row" style="gap: 4px"><span class="mono">{{ ip.ip }}</span><Pill v-if="ip.paused" value="failed" label="paused" /></span>
+                </template>
+                <span v-else class="mono">server default</span>
+                <span class="spacer" /><button v-if="can('owner')" class="btn sm ghost" @click="openMove">Change…</button>
+              </dd>
             </template>
           </template>
           <dt>Registrar</dt><dd>{{ d.registrar ?? '—' }}</dd>
@@ -104,18 +115,23 @@ const doMove = () => run(() => api(`/api/domains/${props.id}/sending-ip`, { meth
         <div class="row"><button class="btn primary sm" :disabled="busy" @click="save">Save</button><button class="btn sm" @click="edit = null">Cancel</button></div>
       </div>
     </template>
-    <Modal :open="moving" title="Move to another sending IP" @close="moving = false">
-      <Notice tone="plain">The domain's mail will leave from the chosen IP. Make sure its SPF covers that IP. Moves are recorded with your reason. A domain on a blocklist cannot be moved.</Notice>
-      <Field label="Sending IP">
-        <select v-model="move.ipId" class="select">
-          <option value="">Server default IP</option>
-          <option v-for="ip in ipList.data.value?.ips ?? []" :key="ip.id" :value="ip.id" :disabled="!ip.transport">{{ ip.ip }} ({{ ip.transport }}, {{ ip.domain_count }} domains)</option>
-        </select>
+    <Modal :open="moving" title="Change sending IPs" @close="moving = false">
+      <Notice tone="plain">Pick up to {{ MAX_POOL }} IPs. Each mailbox of the domain always sends from the same one of them. Make sure the domain's SPF covers every IP. Changes are recorded with your reason. A domain on a blocklist cannot be changed. Pick none to use the server's default IP.</Notice>
+      <Field :label="`Sending IPs (${move.ipIds.length} of ${MAX_POOL})`">
+        <div class="stack" style="gap: 6px">
+          <label v-for="ip in ipList.data.value?.ips ?? []" :key="ip.id" class="row" style="gap: 8px">
+            <input type="checkbox" :checked="move.ipIds.includes(ip.id)" :disabled="!ip.transport || (!!ip.paused_at && !move.ipIds.includes(ip.id)) || (!move.ipIds.includes(ip.id) && move.ipIds.length >= MAX_POOL)" @change="togglePick(ip.id)">
+            <span class="mono">{{ ip.ip }}</span><span class="tag">{{ ip.transport ?? 'no name' }}</span>
+            <Pill v-if="ip.paused_at" value="failed" label="paused" />
+            <span class="muted small">{{ ip.domain_count }} domain(s)</span>
+          </label>
+          <div v-if="!(ipList.data.value?.ips ?? []).length" class="muted small">This mail server has no named IPs.</div>
+        </div>
       </Field>
       <Field label="Reason"><input v-model="move.reason" class="input" placeholder="e.g. retiring this IP"></Field>
       <template #footer>
         <button class="btn" @click="moving = false">Cancel</button>
-        <button class="btn primary" :disabled="busy || move.reason.trim().length < 5" @click="doMove">Move</button>
+        <button class="btn primary" :disabled="busy || move.reason.trim().length < 5" @click="doMove">Save</button>
       </template>
     </Modal>
   </Drawer>

@@ -71,6 +71,12 @@ export function startWorkers() {
         ]);
         return { queued: ds.length + ips.length };
       }
+      if (job.name === 'ip-sweep') {
+        // Mailbox mode: only the named sending IPs of our own mail servers are checked (blocklists + PTR).
+        const ips = await q(`SELECT id, org_id FROM sending_ips WHERE transport IS NOT NULL`);
+        await queue(QUEUE_NAMES.dns).addBulk(ips.map((i) => ({ name: 'rep-ip', data: { orgId: i.org_id, id: i.id }, opts: { jobId: `rep-i-${i.id}-${Math.floor(Date.now() / 60000)}` } })));
+        return { queued: ips.length };
+      }
       if (job.name === 'warmup') return runWarmupSweep();
       if (job.name === 'tool-push') return runPush(job.data.runId);
       if (job.name === 'rep-domain') return (await checkDomainReputation(job.data.orgId, job.data.id)).transitions;
@@ -155,10 +161,13 @@ async function main() {
   const workers = startWorkers();
   await recoverLiveJobs();
   if (config.PRODUCT_MODE !== 'full') {
-    // Mailbox mode: only the DNS sweep runs; sending, bounce, reputation and warm-up schedules are removed.
+    // Mailbox mode: the DNS sweep and the sending-IP blocklist sweep run; sending, bounce, domain reputation and
+    // warm-up schedules are removed.
     for (const [q, id] of [[QUEUE_NAMES.send, 'send-sweep'], [QUEUE_NAMES.bounces, 'bounce-sweep'], [QUEUE_NAMES.dns, 'reputation-sweep'], [QUEUE_NAMES.dns, 'warmup-sweep']] as const)
       await queue(q).removeJobScheduler(id).catch(() => undefined);
+    await queue(QUEUE_NAMES.dns).upsertJobScheduler('ip-sweep', { every: config.REPUTATION_CHECK_INTERVAL_MINUTES * 60_000 }, { name: 'ip-sweep', data: {} });
   } else {
+  await queue(QUEUE_NAMES.dns).removeJobScheduler('ip-sweep').catch(() => undefined);
   await queue(QUEUE_NAMES.send).upsertJobScheduler('send-sweep', { every: 5 * 60_000 }, { name: 'sweep', data: {} });
   if (config.BOUNCE_POLLING_ENABLED) {
     await queue(QUEUE_NAMES.bounces).upsertJobScheduler('bounce-sweep', { every: config.BOUNCE_POLL_MINUTES * 60_000 }, { name: 'sweep', data: {} });

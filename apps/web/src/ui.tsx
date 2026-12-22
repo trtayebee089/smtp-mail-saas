@@ -22,6 +22,7 @@ export const Icon = {
   download: P('M12 4v12M7 11l5 5 5-5M4 20h16'),
   refresh: P('M20 11a8 8 0 10-2.3 5.7M20 4v7h-7'),
   x: P('M6 6l12 12M18 6L6 18'),
+  menu: P('M4 6h16M4 12h16M4 18h16'),
   search: P('M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-4.3-4.3'),
   play: P('M7 4l13 8-13 8V4z'),
   pause: P('M8 5v14M16 5v14'),
@@ -186,6 +187,35 @@ export function Pager({ page, pageSize, total, onPage }: { page: number; pageSiz
       <button className="btn sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
       <span>Page {page} / {pages}</span>
       <button className="btn sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </div>
+  );
+}
+
+/** MailVolt mark: a filled envelope with a bolt at its lower right, after the ChatGPT logo in docs/brand/mailvolt-logo-chatgpt.png. The same drawing is in public/favicon.svg and docs/brand/. */
+export function BrandMark({ size = 32 }: { size?: number }) {
+  return (
+    <svg className="brand-logo" viewBox="0 0 48 48" width={size} height={size} role="img" aria-label="MailVolt">
+      <defs>
+        <linearGradient id="mvg" x1="0" y1="0" x2="1" y2="0.35"><stop offset="0" stopColor="#4763ff"/><stop offset="1" stopColor="#8d55f6"/></linearGradient>
+        <clipPath id="mvc"><rect x="3" y="9" width="42" height="30" rx="6.5"/></clipPath>
+      </defs>
+      <rect x="3" y="9" width="42" height="30" rx="6.5" fill="url(#mvg)"/>
+      <g clipPath="url(#mvc)" fill="none" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2 10.6 21.6 24.6a3.6 3.6 0 0 0 4.3 0L46 10.6"/>
+        <path d="M3 36.2 16.6 24.2M31.2 24.2 33.4 26.2"/>
+      </g>
+      <path d="M39.9 18.3 28.1 32.3h5.6l-4.5 11.6 14.1-16.8h-6.2z" fill="#ffc60a" stroke="#ffc60a" strokeWidth="0.8" strokeLinejoin="round"/>
+    </svg>
+  );
+}
+
+/** Intro card at the top of a page, in the same style as the Dashboard greeting. Children are the page's main actions. */
+export function PageHero({ icon, title, text, children }: { icon: ReactNode; title: string; text: string; children?: ReactNode }) {
+  return (
+    <div className="card dash-hero page-hero" data-stagger>
+      <span className="hero-icon">{icon}</span>
+      <div style={{ minWidth: 0, flex: '1 1 320px' }}><h2>{title}</h2><div className="dash-hero-sub">{text}</div></div>
+      {children && <div className="row wrap">{children}</div>}
     </div>
   );
 }

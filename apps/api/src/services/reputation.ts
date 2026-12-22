@@ -4,13 +4,14 @@ import { config } from '../config.js';
 import { one, q, withTx } from '../db/pool.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { audit, systemActor, type Actor } from './audit.js';
+import { autoPauseListedIp } from './sendingIps.js';
 
 /**
  * Reputation monitoring: DNS blocklists (IP + domain) and PTR / forward-confirmed reverse DNS for sending IPs.
  * Read-only DNS lookups. Return codes are interpreted per list; "refused" answers (e.g. Spamhaus via a
  * public resolver) are reported as errors, never as clean or listed.
- * A NEW domain listing can auto-pause that domain's mailboxes (REPUTATION_AUTO_PAUSE); delisting never
- * auto-resumes: an operator decides.
+ * A NEW domain listing can auto-pause that domain's mailboxes, and a NEW listing of a named sending IP pauses
+ * that IP on the mail server (REPUTATION_AUTO_PAUSE); delisting never auto-resumes: an operator decides.
  */
 
 export type Lookup = { a: (name: string) => Promise<string[]>; reverse: (ip: string) => Promise<string[]> };
@@ -158,8 +159,9 @@ export async function checkIpReputation(orgId: string, ipId: string, lookup: Loo
   await q(`UPDATE sending_ips SET ptr_actual=$2, fcrdns_ok=$3, last_checked_at=now() WHERE id=$1`, [ipId, ptr.names, ptr.fcrdns]);
   const transitions = await record(orgId, 'ip', ip.ip, results);
   for (const t of transitions) {
-    await q(`INSERT INTO reputation_events (org_id, target_type, target, list, event, response, action_taken) VALUES ($1,'ip',$2,$3,$4,$5,'alert only')`,
-      [orgId, ip.ip, t.list, t.event, t.detail]);
+    const action = t.event === 'listed' ? await autoPauseListedIp(orgId, ipId, t.list) : 'none (resume manually)';
+    await q(`INSERT INTO reputation_events (org_id, target_type, target, list, event, response, action_taken) VALUES ($1,'ip',$2,$3,$4,$5,$6)`,
+      [orgId, ip.ip, t.list, t.event, t.detail, action]);
   }
   return { target: ip.ip, results, ptr, transitions };
 }
