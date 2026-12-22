@@ -12,6 +12,7 @@
         "php": "^8.3",
         "laravel/framework": "^13.17",
         "laravel/tinker": "^3.0",
+        "mikepultz/netdns2": "^2.0",
         "predis/predis": "*"
     },
     "require-dev": {

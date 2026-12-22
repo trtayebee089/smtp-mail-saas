@@ -100,7 +100,9 @@ services:
       dockerfile: Dockerfile.dev
     image: mailinfra/php83-dev
     working_dir: /app
-    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=4200"]
+    # --no-reload: without it "artisan serve" hides the container's environment from its workers, so the
+    # repo-root .env settings below (vault keys, PRODUCT_MODE) would never reach the app.
+    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=4200", "--no-reload"]
     # Repo-root .env supplies the mail-infra settings (vault keys, PRODUCT_MODE, ...); these override the rest.
     env_file: .env
     environment:
@@ -111,6 +113,8 @@ services:
       - "127.0.0.1:4200:4200"
     volumes:
       - ./apps/api-laravel:/app
+      # Read-only: the mail server schema, which the dovecot_sql adapter test loads into a scratch database.
+      - ./docs/mailserver:/mailserver-docs:ro
     depends_on:
       mysql:
         condition: service_healthy

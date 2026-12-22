@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\RequireRole;
 use App\Http\Middleware\SecurityHeaders;
+use App\Providers\Mail\ProviderError;
 use App\Support\ApiError;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
@@ -38,13 +39,17 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(fn () => true);
-        $exceptions->dontReport([ApiError::class]);
+        $exceptions->dontReport([ApiError::class, ProviderError::class]);
 
         $exceptions->render(function (ApiError $e) {
             return response()->json(array_filter(
                 ['error' => $e->errorCode, 'message' => $e->getMessage(), 'details' => $e->details],
                 fn ($v) => $v !== null,
             ), $e->status);
+        });
+        // A provider refused or could not be reached: 422 when retrying cannot help, 502 when it can.
+        $exceptions->render(function (ProviderError $e) {
+            return response()->json(['error' => 'provider_error', 'message' => $e->getMessage()], $e->permanent ? 422 : 502);
         });
         $exceptions->render(function (ValidationException $e) {
             $parts = [];
