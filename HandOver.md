@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-22: Sending IP pool per domain, pause on blocklisting (committed 2026-12-22, not pushed)
+### 2026-12-22: Sending IP pool per domain, pause on blocklisting (`d27be5b`, pushed)
 - **Why**: the user shared the Maildoso build guide (Google Doc) and asked to replicate its IP system. Built the part that fits the project rules; refused auto-swapping listed IPs, wide spreading and sender-domain rotation.
 - **Pool**: migration `011_sending_ip_pool.sql` adds `domain_sending_ips` (max 4 per domain, ordered), `sending_ips.paused_at/paused_reason`, `providers.sending_pool_size` (default 1), and drops `domains.sending_ip_id` after copying it over. `bindDomainSendingIps` picks as many least-loaded active IPs as the pool size on a domain's first mailbox; the pool then stays. Owner changes it with a reason (`setDomainSendingIps`, same route `POST /api/domains/:id/sending-ip`, now `sendingIpIds`).
 - **Mail server**: `mail_domains.transports text[]` and table `mail_transport_state` (schema + grants in `mailserver-schema.sql`, `roles.sql`, `vps/setup.sh`). `pgsql-sender-transport.cf` picks the pool member by a stable hash of the mailbox's local part, so a mailbox always uses the same IP. A paused transport returns `retry:4.7.1 …`: Postfix answers 450 at submission and sends nothing from another IP.
@@ -142,13 +142,13 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
 - **Checked**: `npm test` 153 pass, 1 known failure (unsubscribe); the 10 end-to-end tests against the real Postfix container pass, including the same-IP-per-mailbox and the 450-on-pause cases; Laravel 16 pass; typecheck clean; card, pause, resume, Dashboard alert and the Change dialog viewed in the Nuxt panel.
 - **Left**: existing mail servers must rerun `mailserver-schema.sql` and the grants before the new lookup works (see DEPLOY.md). Never run on a real VPS. SPF for the pool is still the one record the card shows.
 
-### 2026-12-21: Deployment clean-up: no internal labels, no seeded test data (committed 2026-12-22, not pushed)
+### 2026-12-21: Deployment clean-up: no internal labels, no seeded test data (`d27be5b`, pushed)
 - **Labels removed from both panels**: sidebar tag "Mailbox setup · phase 1" / "Internal control panel · MVP 1" is now "Mailboxes for your domains" / "Email infrastructure"; sign-in subtitle is "Sign in to your panel"; the DNS page no longer points at `docs/DNS_CONNECT.md`; Settings no longer shows `npm run keys:rotate`; the Nuxt placeholder for full-mode pages no longer mentions React, `apps/web`, "wave 2" or the pilot; the own-mail-server description no longer says "audit Phase 1".
 - **Kept on purpose**: the "Step 1…4" page subtitles (user guidance), and the `npm run dkim:export` instruction on the DKIM card (the operator needs the exact command).
 - **Test data**: `deploy/install.sh`, the production compose file and the SQL migrations seed nothing, and production has no GreenMail or SMTP sandbox. The only seeded test record was the Laravel `DatabaseSeeder` user `test@example.com`; removed. The **local dev database still holds test domains, mailboxes and logins** (`ip-demo.test`, `nuxt-check.test`, `nuxt-admin@…`): it is not part of a deployment and was not wiped.
 - Checked: typecheck clean (API, React, Nuxt); `npm run build` passes, so port 4100 now serves the current React build; `npm test` 140 pass, 8 skipped, 1 known failure.
 
-### 2026-12-21: Small-screen menu, page intro cards, MailVolt brand (committed 2026-12-22, not pushed)
+### 2026-12-21: Small-screen menu, page intro cards, MailVolt brand (`d27be5b`, pushed)
 - **Menu on small screens** (both panels): below 900px the sidebar used to sit on top of every page and push the content down. It is now a drawer: a menu button in the top bar opens it, and it closes on the X, a tap outside, or when a page is chosen (`layouts/default.vue`, `App.tsx`, styles under "Small screens").
 - **Other pages match the Dashboard**: new `PageHero` intro card (icon, title, one sentence) on Domains, Create mailboxes, Mailboxes, Activity log, Settings and Mail servers, in both panels. Shared styles: card header icons sit in a tinted chip, table headers are tinted, empty states have an icon chip.
 - **Brand**: the panel is now called **MailVolt** (sidebar, sign-in, page title). The mark (envelope with a bolt) is an SVG: `BrandMark` component in each panel, `public/favicon.svg`, and `docs/brand/mailvolt-mark.svg` / `mailvolt-logo.svg`. Internal names are unchanged (repo, `mi_session` cookie, `mi-theme` key, `mi_` API tokens, docs).
