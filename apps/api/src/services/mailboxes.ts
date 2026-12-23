@@ -9,6 +9,7 @@ import { validateDomain, validateMailboxAddress, validateSmtpEndpoint } from '..
 import { replaceSecret, reveal, storeSecret } from '../lib/vault.js';
 import { audit, type Actor } from './audit.js';
 import { summarize, type ImportRowResult } from './domains.js';
+import { pushDailyLimits } from './serverLimits.js';
 
 export const MAILBOX_STATUSES = ['pending', 'provisioning', 'active', 'testing', 'warning', 'failed', 'paused', 'disabled'] as const;
 
@@ -295,6 +296,8 @@ export async function updateMailbox(actor: Actor, id: string, patch: {
         patch.smtpUsername ?? null, patch.imapHost ?? null, patch.imapPort ?? null, patch.externalId ?? null, smtpChanged],
       db,
     );
+    // Our own mail server enforces the limit itself; if it cannot be told, the change is not saved.
+    if (patch.dailyLimit !== undefined && patch.dailyLimit !== cur.daily_limit) await pushDailyLimits(actor.orgId, [id], { strict: true, db });
     await audit(actor, 'mailbox.update', { type: 'mailbox', id }, { ...patch }, db);
     return getMailbox(actor.orgId, id, db);
   });

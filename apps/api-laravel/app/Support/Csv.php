@@ -40,4 +40,34 @@ final class Csv
 
         return $records;
     }
+
+    /**
+     * Writes CSV text the way the Node API did (csv-stringify): a header line, then one line per row, "\n"
+     * line endings, and a field is quoted only when it holds a comma, a quote or a line break.
+     *
+     * @param  list<string>|array<string, string>  $columns  keys to write, or key => header label
+     * @param  iterable<array<string, mixed>>  $rows
+     */
+    public static function stringify(iterable $rows, array $columns, bool $header = true): string
+    {
+        $keys = array_is_list($columns) ? $columns : array_keys($columns);
+        $labels = array_is_list($columns) ? $columns : array_values($columns);
+        $cell = function (mixed $v): string {
+            if ($v === null) {
+                return '';
+            }
+            if (is_bool($v)) {
+                return $v ? '1' : '';
+            }
+            $s = (string) $v;
+
+            return preg_match('/[",\r\n]/', $s) ? '"'.str_replace('"', '""', $s).'"' : $s;
+        };
+        $out = $header ? implode(',', array_map($cell, $labels))."\n" : '';
+        foreach ($rows as $row) {
+            $out .= implode(',', array_map(fn ($k) => $cell($row[$k] ?? null), $keys))."\n";
+        }
+
+        return $out;
+    }
 }

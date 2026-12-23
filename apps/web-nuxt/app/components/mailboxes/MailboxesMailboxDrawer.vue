@@ -79,7 +79,7 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
             <select v-model="rcpt" class="select" style="flex: 1"><option value="">Authorized test recipient…</option><option v-for="r in recipients.data.value" :key="r">{{ r }}</option></select>
             <button class="btn sm" :disabled="!rcpt || busy" @click="sendTest">Send test</button>
           </div>
-          <Notice v-else>No authorized test recipients. Set AUTHORIZED_TEST_RECIPIENTS on the server to enable safe test sends.</Notice>
+          <Notice v-else>No authorized test recipients are set on the server, so test sends are off.</Notice>
         </template>
       </div>
 

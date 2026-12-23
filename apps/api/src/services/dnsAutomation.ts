@@ -29,12 +29,29 @@ import { activeDkimKey } from './dkim.js';
 export type PlannedChange = {
   id: string; action: 'create' | 'update'; type: 'MX' | 'TXT'; name: string; content: string; priority?: number;
   recordId?: string; previous?: string; purpose: 'mx' | 'spf' | 'dmarc' | 'dkim'; risk: 'low' | 'medium' | 'high'; reason: string;
+  /** Extra guidance for the reviewer (e.g. why the DMARC policy is held at p=none). */
+  note?: string;
 };
 export type ZoneState = { mx: DnsRecord[]; apexTxt: DnsRecord[]; dmarcTxt: DnsRecord[]; dkimTxt: DnsRecord[]; dkimCname: DnsRecord[] };
 export type Desired = {
   domain: string; expectedMx: string[]; spfInclude: string | null; dmarcRua: string | null;
   dkim: { selector: string; txt: string } | null;
+  /** True only when the domain's stored DKIM check status is "pass". Anything else counts as not confirmed. */
+  dkimPassing?: boolean;
 };
+
+/** Shown on the proposed DMARC record while DKIM is not confirmed passing for the domain. */
+export const DMARC_HOLD_NOTE = 'Policy is held at p=none because DKIM is not confirmed passing for this domain yet; it can be tightened once DKIM passes.';
+
+/**
+ * The DMARC policy the plan may propose. Without a passing DKIM check a stricter policy would make receivers
+ * quarantine or reject the domain's own mail, so it is never stricter than "none" until DKIM passes.
+ * With DKIM passing the plan still starts in monitoring mode: tightening is a deliberate manual edit.
+ */
+export function plannedDmarcPolicy(dkimPassing: boolean): 'none' {
+  void dkimPassing;
+  return 'none';
+}
 
 const cid = (...parts: Array<string | number | undefined>) => crypto.createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 16);
 const host = (h: string) => h.toLowerCase().replace(/\.$/, '');
@@ -79,9 +96,10 @@ export function computePlan(d: Desired, z: ZoneState): { changes: PlannedChange[
   const dmarcName = `_dmarc.${d.domain}`;
   const dmarc = z.dmarcTxt.filter((r) => /^v=DMARC1/i.test(normTxt(r.content)));
   if (!dmarc.length) {
-    const content = `v=DMARC1; p=none; ${d.dmarcRua ? `rua=mailto:${d.dmarcRua}; ` : ''}adkim=r; aspf=r`;
+    const dkimPassing = d.dkimPassing === true;
+    const content = `v=DMARC1; p=${plannedDmarcPolicy(dkimPassing)}; ${d.dmarcRua ? `rua=mailto:${d.dmarcRua}; ` : ''}adkim=r; aspf=r`;
     changes.push({ id: cid('create', 'TXT', dmarcName, content), action: 'create', type: 'TXT', name: dmarcName, content, purpose: 'dmarc', risk: 'low',
-      reason: 'No DMARC record. Starts in monitoring mode (p=none); tighten after reviewing reports.' });
+      reason: 'No DMARC record. Starts in monitoring mode (p=none); tighten after reviewing reports.', ...(dkimPassing ? {} : { note: DMARC_HOLD_NOTE }) });
   } else if (dmarc.length > 1) warnings.push('Multiple DMARC records exist; receivers ignore DMARC. Fix manually.');
 
   // DKIM (own-MTA keys only)
@@ -262,6 +280,7 @@ async function loadContext(orgId: string, domainId: string) {
   const desired: Desired = {
     domain: String(d.name), expectedMx: d.expected_mx ?? [], spfInclude: d.spf_include ?? null, dmarcRua: d.dmarc_rua ?? null,
     dkim: key ? { selector: key.selector, txt: key.public_txt } : null,
+    dkimPassing: d.dkim_status === 'pass',
   };
   const name = String(d.name);
   const [mx, apexTxt, dmarcTxt, dkimTxt, dkimCname] = await Promise.all([

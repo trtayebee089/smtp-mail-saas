@@ -9,3 +9,7 @@
 *.pdf
 *.log
 coverage
+**/.nuxt
+**/.output
+apps/api-laravel
+recordings

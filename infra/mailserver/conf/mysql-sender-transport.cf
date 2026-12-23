@@ -1,0 +1,13 @@
+# MySQL form of pgsql-sender-transport.cf, with the same behaviour.
+# Sender-dependent transport: mail from a mailbox leaves through one IP of its domain's fixed pool (see SENDING_IPS).
+# - The pool member is picked by a stable hash of the mailbox's local part, so a mailbox always uses the same IP.
+#   There is no per-message rotation. (The hash is CRC32 here and hashtext() in PostgreSQL: the two engines can
+#   pick a different member of the same pool for a mailbox, so moving a mail database from one engine to the other
+#   changes the IP of some mailboxes of domains with more than one IP, once. See docs/mailserver/DEPLOY.md.)
+# - A paused transport (mail_transport_state) defers that mailbox's mail. It is never sent from another IP.
+# - Only names of the allowed shape are returned; an undefined name defers the mail instead of using another IP.
+hosts = ${DB_HOST}:${DB_PORT}
+user = ${DB_USER}
+password = ${DB_PASSWORD}
+dbname = ${DB_NAME}
+query = SELECT CASE WHEN EXISTS (SELECT 1 FROM mail_transport_state p WHERE p.transport = x.t AND p.paused) THEN 'retry:4.7.1 The sending IP of this mailbox is paused' ELSE CONCAT(x.t, ':') END FROM (SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(transports, CONCAT('$[', CRC32(LOWER('%u')) %% NULLIF(JSON_LENGTH(transports), 0), ']'))), transport) AS t FROM mail_domains WHERE domain = '%d' AND active) x WHERE REGEXP_LIKE(x.t, '^[a-z][a-z0-9_-]{0,19}$', 'c')

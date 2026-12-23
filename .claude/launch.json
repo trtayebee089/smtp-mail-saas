@@ -14,17 +14,6 @@
       "url": "http://localhost:4100"
     },
     {
-      "name": "web",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "dev",
-        "-w",
-        "apps/web"
-      ],
-      "port": 5180
-    },
-    {
       "name": "web-nuxt",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

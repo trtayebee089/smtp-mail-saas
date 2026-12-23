@@ -77,6 +77,11 @@ const schema = z.object({
   SPAMHAUS_DQS_KEY: z.string().default(''),
   REPUTATION_AUTO_PAUSE: z.string().default('true').transform((v) => v === 'true'),
   REPUTATION_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(15).default(360),
+  /**
+   * Webhook that is told when a sending IP is paused automatically (JSON with a `text` key, so a Slack-style
+   * incoming webhook works). Empty = no alert is sent.
+   */
+  ALERT_WEBHOOK_URL: z.string().trim().default('').refine((v) => v === '' || /^https?:\/\/[^\s/]+/i.test(v), 'must be an http(s) URL or empty'),
   DNS_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(360),
   // ---- Domain Connect (sync flow). Empty = not configured; see docs/DNS_CONNECT.md ----
   /** Our Domain Connect service-provider id: a domain we control, e.g. "mailinfra.example.com". */

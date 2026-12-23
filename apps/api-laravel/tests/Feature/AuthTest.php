@@ -175,6 +175,6 @@ class AuthTest extends TestCase
     public function test_health_and_unknown_routes(): void
     {
         $this->getJson('/health/live')->assertOk()->assertExactJson(['ok' => true]);
-        $this->getJson('/api/mailboxes')->assertStatus(404)->assertExactJson(['error' => 'not_found', 'message' => 'Route not found']);
+        $this->getJson('/api/no-such-route')->assertStatus(404)->assertExactJson(['error' => 'not_found', 'message' => 'Route not found']);
     }
 }

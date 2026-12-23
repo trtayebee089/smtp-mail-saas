@@ -12,6 +12,8 @@ import { dkimVerify } from 'mailauth/lib/dkim/verify.js';
 import { closePool, getPool, one, q } from '../src/db/pool.js';
 import { probeSmtp } from '../src/lib/smtpProbe.js';
 import { reveal } from '../src/lib/vault.js';
+import type { DovecotSqlAdapter } from '../src/providers/dovecotSql.js';
+import { adapterFor, loadProvider } from '../src/providers/registry.js';
 import { closeQueues } from '../src/queue/queues.js';
 import { createDkimKey, exportOpenDkim } from '../src/services/dkim.js';
 import { createDomain } from '../src/services/domains.js';
@@ -26,7 +28,9 @@ import { actorFor, healthyDns, resetDb } from './helpers.js';
  * End-to-end against the real mail server container (infra/mailserver: Postfix + Dovecot + OpenDKIM):
  *   docker compose -p mailinfra --profile mta up -d --build
  * Panel provisioning → mail-server DB → Dovecot login (BLF-CRYPT) → submission → LMTP delivery → IMAP,
- * DKIM signing with the vault key (outbound is relayed to GreenMail in dev), and the deployment checks.
+ * DKIM signing with the vault key (outbound is relayed to GreenMail in dev), the per-mailbox daily sending limit
+ * enforced by the server's policy service, and the deployment checks.
+ * The same server reading MySQL instead of PostgreSQL is checked by infra/mailserver/check-mysql.mjs.
  * Skipped when the container is not running.
  */
 const MTA = { host: '127.0.0.1', mx: 12525, submission: 12587, imap: 12993, hostname: 'mx.mailinfra.test' };
@@ -89,6 +93,7 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
   afterAll(async () => {
     // The dev transports ip1/ip2 are shared by every run: never leave one paused behind.
     await mailDb.query(`UPDATE mail_transport_state SET paused=false WHERE transport IN ('ip1','ip2')`).catch(() => undefined);
+    await mailDb.query(`DELETE FROM mail_send_counters WHERE email LIKE $1`, [`%@${DOMAIN}`]).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_users WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_domains WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.end();
@@ -247,6 +252,77 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     const err = await submit(`alice@${DOMAIN}`, pw.alice).sendMail({ from: `alice@${DOMAIN}`, to: `nobody-${run}@${DOMAIN}`, subject: 'x', text: 'x' }).then(() => null, (e) => e);
     expect(err?.responseCode).toBe(550);
   }, 60000);
+
+  it('enforces the mailbox daily sending limit at submission: 450 over the limit, other mailboxes unaffected, new UTC day resets', async () => {
+    const adapter = adapterFor(await loadProvider(providerId, orgId)) as DovecotSqlAdapter;
+    // One kept-open connection per mailbox (one AUTH each): the server allows 20 AUTH commands a minute per client,
+    // and the tests above have used most of them. If the allowance is used up, wait for the next minute.
+    const kept = (user: string, pass: string) => nodemailer.createTransport({
+      host: MTA.host, port: MTA.submission, secure: false, requireTLS: true, name: 'client.mailinfra.test', pool: true, maxConnections: 1,
+      auth: { user, pass }, tls: { rejectUnauthorized: false },
+    });
+    const bobBox = kept(`bob@${DOMAIN}`, pw.bob); const aliceBox = kept(`alice@${DOMAIN}`, pw.alice);
+    /** Resolves to null when the server accepted the message, or to the SMTP error. */
+    const sendVia = async (box: ReturnType<typeof kept>, mail: { from: string; to: string | string[]; subject: string }) => {
+      const once = () => box.sendMail({ ...mail, text: 'Limit check' }).then(() => null, (e) => e);
+      let e = await once();
+      if (e && /too many AUTH/i.test(String(e.message))) { await sleep(62000); e = await once(); }
+      return e;
+    };
+    const bobSends = (subject: string, to: string | string[] = `alice@${DOMAIN}`) => sendVia(bobBox, { from: `bob@${DOMAIN}`, to, subject });
+    const count = async (email: string) => (await mailDb.query(`SELECT sent FROM mail_send_counters WHERE email=$1 AND day=(now() AT TIME ZONE 'UTC')::date`, [email])).rows[0]?.sent ?? 0;
+
+    // Provisioning writes the panel's daily limit to the mail server; alice's mail above was counted and stayed under it.
+    expect((await mailDb.query(`SELECT daily_limit FROM mail_users WHERE email=$1`, [`alice@${DOMAIN}`])).rows[0].daily_limit).toBeGreaterThan(2);
+    const aliceBefore = await count(`alice@${DOMAIN}`);
+    expect(aliceBefore).toBeGreaterThan(2);
+
+    await adapter.setMailboxDailyLimit(`bob@${DOMAIN}`, 2);
+    try {
+      expect(await adapter.mailboxSendingToday(`bob@${DOMAIN}`)).toEqual({ sentToday: 0, dailyLimit: 2 });
+      expect(await bobSends(`limit ${run} 1`)).toBeNull();
+      expect(await bobSends(`limit ${run} 2`)).toBeNull();
+      // Third message of the day: a temporary error, so the sending tool keeps it and retries later. Not counted.
+      const third = await bobSends(`limit ${run} 3`);
+      expect(third?.responseCode).toBe(450);
+      expect(String(third?.response)).toMatch(/4\.7\.1 .*Daily sending limit reached for this mailbox \(2 a day\), try again tomorrow/);
+      expect(await adapter.mailboxSendingToday(`bob@${DOMAIN}`)).toEqual({ sentToday: 2, dailyLimit: 2 });
+
+      // Another mailbox is unaffected, and nothing of bob's was moved onto it.
+      expect(await sendVia(aliceBox, { from: `alice@${DOMAIN}`, to: `bob@${DOMAIN}`, subject: `limit ${run} alice` })).toBeNull();
+      expect(await count(`alice@${DOMAIN}`)).toBe(aliceBefore + 1);
+
+      // The count is per UTC day: with today's row moved to yesterday the mailbox may send again.
+      await mailDb.query(`UPDATE mail_send_counters SET day = day - 1 WHERE email=$1 AND day=(now() AT TIME ZONE 'UTC')::date`, [`bob@${DOMAIN}`]);
+      expect(await bobSends(`limit ${run} next day`)).toBeNull();
+      expect(await count(`bob@${DOMAIN}`)).toBe(1);
+
+      // Recipients are counted: two recipients with one place left are refused whole and add nothing.
+      const two = await bobSends(`limit ${run} two`, [`alice@${DOMAIN}`, `second-${run}@outside.test`]);
+      expect(two?.responseCode).toBe(450);
+      expect(await count(`bob@${DOMAIN}`)).toBe(1);
+      // A report to a role address always passes and is not counted.
+      expect(await bobSends(`limit ${run} role`, `postmaster@${DOMAIN}`)).toBeNull();
+      expect(await count(`bob@${DOMAIN}`)).toBe(1);
+
+      // 0 means the mailbox may not send (as in the panel), which is not the same as "no limit".
+      await adapter.setMailboxDailyLimit(`bob@${DOMAIN}`, 0);
+      const zero = await bobSends(`limit ${run} zero`);
+      expect(zero?.responseCode).toBe(450);
+      expect(String(zero?.response)).toMatch(/Sending is turned off for this mailbox/);
+    } finally {
+      await adapter.setMailboxDailyLimit(`bob@${DOMAIN}`, null);
+    }
+    expect(await bobSends(`limit ${run} unlimited`)).toBeNull();
+
+    // The limit given at creation is written with the mailbox, and a retry refreshes it without touching the password.
+    const before = (await mailDb.query(`SELECT password_hash FROM mail_users WHERE email=$1`, [`bob@${DOMAIN}`])).rows[0].password_hash;
+    await adapter.createMailbox({ email: `bob@${DOMAIN}`, firstName: 'Bob', lastName: 'Ito', password: 'Another-Password-9', dailyLimit: 15 });
+    const after = (await mailDb.query(`SELECT password_hash, daily_limit FROM mail_users WHERE email=$1`, [`bob@${DOMAIN}`])).rows[0];
+    expect(after).toEqual({ password_hash: before, daily_limit: 15 });
+    await adapter.setMailboxDailyLimit(`bob@${DOMAIN}`, null);
+    bobBox.close(); aliceBox.close();
+  }, 240000);
 
   it('deployment check: not an open relay, TLS before AUTH, unauthenticated submission refused', async () => {
     // Both sending IPs added in beforeAll are checked: the first against the server hostname, the second against its own PTR.

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Providers\Mail\NotSupportedError;
 use App\Providers\Mail\Registry;
 use App\Support\Actor;
 use App\Support\ApiError;
@@ -12,8 +13,7 @@ use Illuminate\Support\Str;
 use stdClass;
 
 /**
- * Mail servers (providers). Port of apps/api/src/services/providers.ts, without the inventory sync, which
- * needs the domains and mailboxes modules and is ported with them.
+ * Mail servers (providers). Port of apps/api/src/services/providers.ts.
  */
 final class Providers
 {
@@ -265,6 +265,191 @@ final class Providers
         ]);
 
         return $res;
+    }
+
+    /**
+     * Read-only import of a provider's existing inventory (e.g. our 300 Maildoso mailboxes).
+     * Creates nothing at the provider. `dryRun` returns the per-row plan and writes nothing.
+     * By default only mailboxes the provider reports as active are imported: setup-pending, failed, suspended or
+     * deletion-scheduled accounts are listed with the reason instead. New mailboxes land as `pending`; pass verify=true
+     * to queue SMTP verification. Existing mailboxes are never changed, except that empty first/last names are filled.
+     * Passwords are only ever written to the vault; they never appear in the plan, the response or the audit log.
+     *
+     * @param  array{verify?: bool, dryRun?: bool, includeNotActive?: bool}  $opts
+     * @return array<string, mixed>
+     */
+    public static function syncFromProvider(Actor $actor, string $id, array $opts = []): array
+    {
+        $p = Registry::load($id, $actor->orgId);
+        $adapter = Registry::adapterFor($p);
+        if (! $adapter->capabilities()['listMailboxes']) {
+            throw new NotSupportedError("{$p['kind']} providers have no remote inventory to sync");
+        }
+        $remoteDomains = $adapter->listDomains();
+        $remoteMailboxes = $adapter->listMailboxes();
+        $includeNotActive = ! empty($opts['includeNotActive']);
+
+        $existingDomains = DB::table('domains')->where('org_id', $actor->orgId)->pluck('id', 'name')->all();
+        $existingMb = DB::table('mailboxes as m')->join('providers as pr', 'pr.id', '=', 'm.provider_id')->where('m.org_id', $actor->orgId)
+            ->get(['m.id', 'm.email', 'm.provider_id', 'pr.name as provider_name', 'm.first_name', 'm.last_name'])->keyBy(fn ($m) => strtolower($m->email));
+
+        $rows = [];
+        $seen = [];
+        $byEmail = [];
+        foreach ($remoteMailboxes as $mb) {
+            $email = strtolower((string) $mb['email']);
+            $byEmail[$email] = $mb;
+            $domain = explode('@', $email)[1] ?? '';
+            $name = implode(' ', array_filter([$mb['firstName'] ?? null, $mb['lastName'] ?? null])) ?: null;
+            $rawStatus = $mb['rawStatus'] ?? null;
+            $row = [
+                'email' => $email, 'domain' => $domain, 'remoteStatus' => $rawStatus,
+                'smtp' => ! empty($mb['smtp']) ? "{$mb['smtp']['host']}:{$mb['smtp']['port']}" : null, 'name' => $name, 'action' => 'create', 'reason' => null,
+            ];
+            $ex = $existingMb[$email] ?? null;
+            if (isset($seen[$email])) {
+                [$row['action'], $row['reason']] = ['skip', 'Listed twice by the provider'];
+            } elseif (! Validation::validateDomain($domain)['ok']) {
+                [$row['action'], $row['reason']] = ['skip', 'Invalid domain'];
+            } elseif ($ex) {
+                $row['action'] = 'existing';
+                $row['reason'] = $ex->provider_id === $p['id'] ? 'Already in the inventory; left unchanged' : "Already in the inventory under {$ex->provider_name}; left unchanged";
+            } elseif (! $includeNotActive && ($mb['state'] ?? null) !== 'active') {
+                [$row['action'], $row['reason']] = ['skip', 'Not active at the provider ('.($rawStatus ?? 'unknown').')'];
+            } elseif (empty($mb['password'])) {
+                [$row['action'], $row['reason']] = ['skip', 'The provider returned no password'];
+            } elseif (empty($mb['smtp'])) {
+                [$row['action'], $row['reason']] = ['skip', 'The provider returned no SMTP host'];
+            }
+            $seen[$email] = true;
+            $rows[] = $row;
+        }
+
+        $perDomain = [];
+        foreach ($rows as $r) {
+            if ($r['action'] === 'create') {
+                $perDomain[$r['domain']] = ($perDomain[$r['domain']] ?? 0) + 1;
+            }
+        }
+        $remoteByName = [];
+        foreach ($remoteDomains as $d) {
+            $remoteByName[$d['name']] ??= $d;
+        }
+        $domainRows = [];
+        $domainNames = array_unique([...array_column($remoteDomains, 'name'), ...array_column(array_filter($rows, fn ($r) => $r['action'] === 'create'), 'domain')]);
+        foreach ($domainNames as $raw) {
+            $v = Validation::validateDomain($raw);
+            $remote = $remoteByName[$raw] ?? null;
+            if (! $v['ok']) {
+                $domainRows[] = ['name' => $raw, 'action' => 'skip', 'remoteStatus' => $remote['rawStatus'] ?? null, 'mailboxes' => 0, 'reason' => 'Invalid domain'];
+
+                continue;
+            }
+            $domainRows[] = [
+                'name' => $v['domain'], 'action' => isset($existingDomains[$v['domain']]) ? 'existing' : 'create',
+                'remoteStatus' => $remote['rawStatus'] ?? null, 'mailboxes' => $perDomain[$v['domain']] ?? 0, 'reason' => null,
+            ];
+        }
+
+        $count = fn (array $list, string $a) => count(array_filter($list, fn ($r) => $r['action'] === $a));
+        $summary = [
+            'remoteDomains' => count($remoteDomains), 'remoteMailboxes' => count($remoteMailboxes),
+            'domainsCreated' => $count($domainRows, 'create'), 'domainsExisting' => $count($domainRows, 'existing'),
+            'mailboxesCreated' => $count($rows, 'create'), 'mailboxesExisting' => $count($rows, 'existing'), 'mailboxesSkipped' => $count($rows, 'skip'),
+            'namesFilled' => 0,
+        ];
+        $order = ['create' => 0, 'skip' => 1, 'existing' => 2];
+        $sorted = function (array $rows) use ($order): array {
+            usort($rows, fn ($a, $b) => $order[$a['action']] <=> $order[$b['action']] ?: strcmp($a['email'], $b['email']));
+
+            return array_slice($rows, 0, 5000);
+        };
+        if (! empty($opts['dryRun'])) {
+            return ['dryRun' => true, ...$summary, 'mailboxes' => $sorted($rows), 'domains' => $domainRows, 'verifyBatch' => null];
+        }
+
+        $created = [];
+        DB::transaction(function () use ($actor, $p, $id, $includeNotActive, $remoteByName, $existingDomains, $existingMb, $byEmail, &$rows, &$domainRows, &$summary, &$created) {
+            $domainIds = $existingDomains;
+            foreach ($domainRows as &$d) {
+                if ($d['action'] !== 'create') {
+                    continue;
+                }
+                $remote = $remoteByName[$d['name']] ?? null;
+                $cap = max((int) $p['max_mailboxes_per_domain'], (int) ($remote['accountsLimit'] ?? 0), $d['mailboxes']);
+                $present = DB::table('domains')->where('org_id', $actor->orgId)->where('name', $d['name'])->value('id');
+                if ($present) {                                    // added concurrently since the plan was built
+                    $d['action'] = 'existing';
+                    $summary['domainsCreated']--;
+                    $summary['domainsExisting']++;
+                    $domainIds[$d['name']] = $present;
+
+                    continue;
+                }
+                $domainId = (string) Str::uuid();
+                DB::table('domains')->insert([
+                    'id' => $domainId, 'org_id' => $actor->orgId, 'name' => $d['name'], 'provider_id' => $p['id'], 'external_id' => $remote['externalId'] ?? null,
+                    'mailbox_capacity' => $cap, 'notes' => $remote ? "Synced from {$p['name']}; remote status {$remote['rawStatus']}" : "Synced from {$p['name']}",
+                ]);
+                $domainIds[$d['name']] = $domainId;
+            }
+            unset($d);
+            $vault = Vault::fromConfig();
+            foreach ($rows as &$r) {
+                $mb = $byEmail[$r['email']];
+                if ($r['action'] === 'existing') {
+                    $ex = $existingMb[$r['email']] ?? null;
+                    if ($ex && $ex->provider_id === $p['id'] && ((! $ex->first_name && ! empty($mb['firstName'])) || (! $ex->last_name && ! empty($mb['lastName'])))) {
+                        // Only a missing name is filled; a name already there is never replaced.
+                        foreach (['first_name' => $mb['firstName'] ?? null, 'last_name' => $mb['lastName'] ?? null] as $col => $value) {
+                            if ($value !== null) {
+                                DB::table('mailboxes')->where('id', $ex->id)->whereNull($col)->update([$col => $value]);
+                            }
+                        }
+                        $summary['namesFilled']++;
+                    }
+
+                    continue;
+                }
+                if ($r['action'] !== 'create') {
+                    continue;
+                }
+                $domainId = $domainIds[$r['domain']] ?? null;
+                if (! $domainId) {
+                    [$r['action'], $r['reason']] = ['skip', 'Domain not imported'];
+                    $summary['mailboxesCreated']--;
+                    $summary['mailboxesSkipped']++;
+
+                    continue;
+                }
+                if (DB::table('mailboxes')->where('org_id', $actor->orgId)->where('email', $r['email'])->exists()) {
+                    [$r['action'], $r['reason']] = ['existing', 'Added concurrently; left unchanged'];
+                    $summary['mailboxesCreated']--;
+                    $summary['mailboxesExisting']++;
+
+                    continue;
+                }
+                $mailboxId = (string) Str::uuid();
+                DB::table('mailboxes')->insert([
+                    'id' => $mailboxId, 'org_id' => $actor->orgId, 'domain_id' => $domainId, 'provider_id' => $p['id'], 'email' => $r['email'],
+                    'local_part' => explode('@', $r['email'])[0], 'external_id' => $mb['externalId'] ?? null,
+                    'first_name' => $mb['firstName'] ?? null, 'last_name' => $mb['lastName'] ?? null,
+                    'smtp_host' => $mb['smtp']['host'], 'smtp_port' => $mb['smtp']['port'], 'smtp_security' => $mb['smtp']['security'],
+                    'smtp_username' => $mb['username'] ?? $r['email'], 'imap_host' => $mb['imap']['host'] ?? null, 'imap_port' => $mb['imap']['port'] ?? null,
+                    'daily_limit' => $p['default_daily_limit'], 'status' => 'pending',
+                ]);
+                $cred = $vault->store($actor->orgId, 'smtp_password', $mb['password']);
+                DB::table('mailboxes')->where('id', $mailboxId)->update(['credential_id' => $cred]);
+                $created[] = $mailboxId;
+            }
+            unset($r);
+            Audit::log($actor, 'provider.sync', ['type' => 'provider', 'id' => $id], [...$summary, 'includeNotActive' => $includeNotActive]);
+        });
+        $verify = ! empty($opts['verify']) && $created
+            ? Provisioning::requestVerifyBatch($actor, ['mailboxIds' => $created, 'label' => "Verify synced from {$p['name']}"])
+            : null;
+
+        return ['dryRun' => false, ...$summary, 'mailboxes' => $sorted($rows), 'domains' => $domainRows, 'verifyBatch' => $verify];
     }
 
     public static function delete(Actor $actor, string $id): void

@@ -132,6 +132,32 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-23: Laravel port finished, mail server limit and MySQL option, Nuxt panel complete, React panel removed (committed 2026-12-23, not pushed)
+
+**Laravel (`apps/api-laravel`)**
+- All remaining modules ported, one route file each in `routes/modules/` (`core`, `dns`, `mailops`, `insights`, `sending`, `pilot`) and schedules in `routes/schedules/`. Full-mode routes answer 404 in Mailbox mode, decided at request time.
+- Queue: database driver. Compose services `worker-laravel` and `scheduler-laravel` (started by `npm run dev:api-laravel`). Migration `2026_12_23_000009` adds `jobs`, `job_batches`, `failed_jobs`, `cache`, `cache_locks`.
+- New commands: `keys:generate`, `keys:rotate`, `dkim:export`, `domainconnect:setup`, `mta:check`, `provisioning:recover`, `limits:sync`.
+- New package `webklex/php-imap`. Shared helpers `App\Support\Imap`, `Csv::stringify`.
+- Tests: 278 pass, 1 skipped on purpose. `tests/bootstrap.php` pins the sync queue and array cache, and `MI_TEST_DB=mailinfra_w<1-8>_test` lets several test runs go at once.
+- Known differences from Fastify: validation messages use Laravel's wording; queue figures on the Capacity card have no "completed" count; the go-live "worker running" item is a heartbeat job; IMAP outside production does not upgrade to STARTTLS.
+
+**Mail server (`infra/mailserver`)**
+- `MAILDB_DRIVER=pgsql|mysql`. MySQL maps, Dovecot config, schema and roles added; compose service `mailserver-mysql` (profile `mta-mysql`); `node infra/mailserver/check-mysql.mjs` runs 14 end-to-end checks.
+- Daily limit per mailbox enforced at submission by `daily-limit-policy` (new column `mail_users.daily_limit`, table `mail_send_counters`). Existing installs: apply the schema and grants before starting the new image (`docs/mailserver/DEPLOY.md`), then run `limits:sync`.
+- On MySQL the IP of a mailbox in a multi-IP pool is picked with `CRC32`, on Postgres with `hashtext`; moving a mail database between engines moves some mailboxes to another IP of the same pool once.
+
+**Fastify (`apps/api`)**
+- `services/serverLimits.ts` and `npm run limits:sync -w apps/api`; `services/alerts.ts` with `ALERT_WEBHOOK_URL`; DMARC note in the DNS plan; `sending.test.ts` forces full mode; the API serves `apps/web-nuxt/.output/public`.
+- Tests: 160 pass, none failing.
+
+**Panel**
+- Nuxt: Go-live, Reputation, Campaigns, Pilot, Suppressions ported. Checked in the browser against a full-mode Laravel API with an empty database (pages load, empty states show); dialogs and tables with real data were not exercised.
+- `apps/web` (React) removed; root `build` and `typecheck` now cover the API and the Nuxt panel; `Dockerfile` builds the Nuxt panel in its own stage.
+
+**Left**
+- Cutover to Laravel + MySQL (data migration, `deploy/` on the Laravel image). Nothing deployed anywhere. The panel's "sent today" does not yet read the mail server's counter.
+
 ### 2026-12-22: Laravel port: domains and DNS health (`06db775`, pushed)
 - **Ported** (`apps/api-laravel`): `GET /api/domains` (search, status and provider filters, sorting, paging), `GET /api/domains/{id}` (with `dns_records`, `last_dns_run`, the fixed sending IPs), `GET /api/domains/{id}/health`, `POST /api/domains`, `POST /api/domains/import` (CSV), `PATCH` and `DELETE /api/domains/{id}`, `POST /api/domains/{id}/dns-check` and `POST /api/domains/dns-check` (queues one `CheckDomainDns` job per own domain). Same paths, roles, JSON and error shape as Fastify: viewers read, operators add and change, admins suspend and delete.
 - **Code**: `app/Support/Dns/` (`DnsLookup` interface, `SystemLookup` on `mikepultz/netdns2`, `DnsHealth` with the same statuses, wording and score as `lib/dnsHealth.ts`, `TemporaryDnsError`), `app/Services/Domains.php`, `app/Http/Controllers/DomainController.php`, `app/Jobs/CheckDomainDns.php`, `app/Support/Csv.php`, `app/Support/Rows.php`. Tests bind `dns.lookups` to `tests/Support/FakeDns.php`, so no test touches real DNS.

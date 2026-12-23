@@ -4,7 +4,7 @@
 #   sudo bash infra/mailserver/vps/setup.sh
 #
 # It installs Docker, the firewall, automatic security updates and certbot, gets the TLS certificate,
-# starts the mailbox database and the mail server (Postfix + Dovecot + OpenDKIM), creates least-privilege
+# starts the mailbox database (PostgreSQL, or MySQL with MAILDB_DRIVER=mysql) and the mail server (Postfix + Dovecot + OpenDKIM), creates least-privilege
 # database roles, and checks what it can: outbound port 25, the hostname, reverse DNS for every sending IP.
 # Safe to run again: every step checks before it changes anything.
 set -euo pipefail
@@ -12,7 +12,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 ENV_FILE="$HERE/.env"
-COMPOSE=(docker compose -f "$HERE/docker-compose.yml" --env-file "$ENV_FILE")
+# COMPOSE gets its --profile (the database engine) once the settings are read, below.
 
 say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ok()   { printf '   ok    %s\n' "$*"; }
@@ -29,6 +29,10 @@ set -a; . "$ENV_FILE"; set +a
 [[ "${MAIL_HOSTNAME:-}" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "MAIL_HOSTNAME must be a full hostname such as mail1.example.com"
 [[ "${POSTMASTER_ADDRESS:-}" == *@*.* ]] || die "POSTMASTER_ADDRESS must be an email address you read"
 MAILDB_BIND="${MAILDB_BIND:-127.0.0.1}"
+MAILDB_DRIVER="${MAILDB_DRIVER:-pgsql}"
+case "$MAILDB_DRIVER" in pgsql|mysql) ;; *) die "MAILDB_DRIVER must be pgsql or mysql (got '$MAILDB_DRIVER')" ;; esac
+export MAILDB_DRIVER
+COMPOSE=(docker compose -f "$HERE/docker-compose.yml" --env-file "$ENV_FILE" --profile "$MAILDB_DRIVER")
 case "$MAILDB_BIND" in 127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;; *) die "MAILDB_BIND=$MAILDB_BIND is not a loopback or private address; the database must never be public" ;; esac
 
 gen() { openssl rand -base64 30 | tr -d '/+=' | cut -c1-32; }
@@ -40,6 +44,10 @@ for v in MAILDB_PASSWORD MAIL_READER_PASSWORD MAIL_PROVISIONER_PASSWORD; do
   fi
 done
 chmod 600 "$ENV_FILE"
+# The passwords are put into SQL and a database URL below: letters, digits, - and _ only.
+for v in MAILDB_PASSWORD MAIL_READER_PASSWORD MAIL_PROVISIONER_PASSWORD; do
+  [[ "${!v}" =~ ^[A-Za-z0-9_-]{12,}$ ]] || die "$v must be at least 12 letters, digits, - or _ (or leave it empty to generate one)"
+done
 
 # ---- Packages ----
 say "Packages: Docker, firewall, automatic security updates, certbot, DNS tools"
@@ -105,21 +113,37 @@ chown 5000:5000 /srv/mailserver/vmail; chmod 700 /srv/mailserver/vmail /srv/mail
 # ---- Database: schema and least-privilege roles ----
 say "Mailbox database"
 cd "$ROOT"
-"${COMPOSE[@]}" up -d maildb
-for _ in $(seq 1 30); do "${COMPOSE[@]}" exec -T maildb pg_isready -U maildb_admin -d mailserver >/dev/null 2>&1 && break; sleep 2; done
-psql_admin() { "${COMPOSE[@]}" exec -T maildb psql -q -v ON_ERROR_STOP=1 -U maildb_admin -d mailserver "$@"; }
-psql_admin < docs/mailserver/mailserver-schema.sql
-psql_admin -v reader="$MAIL_READER_PASSWORD" -v prov="$MAIL_PROVISIONER_PASSWORD" <<'SQL'
+if [[ "$MAILDB_DRIVER" == mysql ]]; then
+  "${COMPOSE[@]}" up -d maildb-mysql
+  mysql_admin() { "${COMPOSE[@]}" exec -T -e MYSQL_PWD="$MAILDB_PASSWORD" maildb-mysql mysql -uroot "$@"; }
+  for _ in $(seq 1 60); do mysql_admin -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+  mysql_admin -e 'SELECT 1' >/dev/null || die "the MySQL mailbox database did not start: see  ${COMPOSE[*]} logs maildb-mysql"
+  mysql_admin mailserver < docs/mailserver/mailserver-schema.mysql.sql
+  # roles.mysql.sql with the real passwords (ALTER USER also updates them when this script is run again).
+  { sed -e "s/change-me-reader/$MAIL_READER_PASSWORD/" -e "s/change-me-provisioner/$MAIL_PROVISIONER_PASSWORD/" docs/mailserver/roles.mysql.sql
+    printf "ALTER USER 'mail_reader'@'%%' IDENTIFIED BY '%s';\nALTER USER 'mailinfra_provisioner'@'%%' IDENTIFIED BY '%s';\n" "$MAIL_READER_PASSWORD" "$MAIL_PROVISIONER_PASSWORD"
+  } | mysql_admin
+  DB_URL_SCHEME=mysql; DB_URL_PORT=3306
+else
+  "${COMPOSE[@]}" up -d maildb
+  for _ in $(seq 1 30); do "${COMPOSE[@]}" exec -T maildb pg_isready -U maildb_admin -d mailserver >/dev/null 2>&1 && break; sleep 2; done
+  psql_admin() { "${COMPOSE[@]}" exec -T maildb psql -q -v ON_ERROR_STOP=1 -U maildb_admin -d mailserver "$@"; }
+  psql_admin < docs/mailserver/mailserver-schema.sql
+  psql_admin -v reader="$MAIL_READER_PASSWORD" -v prov="$MAIL_PROVISIONER_PASSWORD" <<'SQL'
 SELECT 'CREATE ROLE mail_reader LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mail_reader') \gexec
 SELECT 'CREATE ROLE mailinfra_provisioner LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mailinfra_provisioner') \gexec
 ALTER ROLE mail_reader PASSWORD :'reader';
 ALTER ROLE mailinfra_provisioner PASSWORD :'prov';
 GRANT CONNECT ON DATABASE mailserver TO mail_reader, mailinfra_provisioner;
 GRANT USAGE ON SCHEMA public TO mail_reader, mailinfra_provisioner;
-GRANT SELECT ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mail_reader;
+GRANT SELECT ON mail_domains, mail_users, mail_aliases, mail_transport_state, mail_send_counters TO mail_reader;
+GRANT INSERT, UPDATE ON mail_send_counters TO mail_reader;
 GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mailinfra_provisioner;
+GRANT SELECT ON mail_send_counters TO mailinfra_provisioner;
 SQL
-ok "schema applied; roles mail_reader (read-only) and mailinfra_provisioner (no DELETE)"
+  DB_URL_SCHEME=postgres; DB_URL_PORT=5432
+fi
+ok "$MAILDB_DRIVER: schema applied; roles mail_reader (reads, and writes only its own send counters) and mailinfra_provisioner (no DELETE)"
 
 # ---- Mail server ----
 say "Mail server"
@@ -137,7 +161,7 @@ In the panel (owner) → Mail servers → Add provider → "Self-hosted Postfix 
   SMTP host      $MAIL_HOSTNAME   port 587, STARTTLS      IMAP port 993
   Server hostname $MAIL_HOSTNAME   Auth timeout 30000 ms
   Secret (database URL, keep private):
-    postgres://mailinfra_provisioner:<MAIL_PROVISIONER_PASSWORD from $ENV_FILE>@<this host via tunnel/VPN>:5432/mailserver
+    $DB_URL_SCHEME://mailinfra_provisioner:<MAIL_PROVISIONER_PASSWORD from $ENV_FILE>@<this host via tunnel/VPN>:$DB_URL_PORT/mailserver
 Then: Sending IPs (one per IP above), Make default, Health check, Run check (must say ready).
 DKIM keys: npm run dkim:export -w apps/api -- --out /srv/mailserver/dkim   (the server reloads them within ~5 s)
 EOF

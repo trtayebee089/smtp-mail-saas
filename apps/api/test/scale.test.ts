@@ -7,7 +7,7 @@ import { overrideAdapterFactory } from '../src/providers/registry.js';
 import { closeQueues } from '../src/queue/queues.js';
 import { applyAllocation, planAllocation } from '../src/services/allocation.js';
 import { createDkimKey } from '../src/services/dkim.js';
-import { _setCloudflareFactory, applyDomainDns, computePlan, createDnsAccount, dnsHistory, linkDomain, planDomainDns, rollbackDnsChange, setDnsWrites, type ZoneState } from '../src/services/dnsAutomation.js';
+import { _setCloudflareFactory, applyDomainDns, computePlan, createDnsAccount, DMARC_HOLD_NOTE, dnsHistory, linkDomain, planDomainDns, rollbackDnsChange, setDnsWrites, type ZoneState } from '../src/services/dnsAutomation.js';
 import { createDomain } from '../src/services/domains.js';
 import { registerMailbox } from '../src/services/mailboxes.js';
 import { createProvider } from '../src/services/providers.js';
@@ -49,6 +49,26 @@ describe('DNS plan rules', () => {
     expect(p.warnings.join('\n')).toMatch(/NOT overwritten/);
     const cn = empty(); cn.dkimCname = [rec('CNAME', 'mi202611._domainkey.acme.example', 'x.y')];
     expect(computePlan(desired, cn).warnings.join()).toMatch(/is a CNAME/);
+  });
+  it('holds a proposed DMARC record at p=none, with a note, until DKIM is confirmed passing', () => {
+    // DKIM not confirmed (the default, and any stored status other than "pass").
+    for (const d of [desired, { ...desired, dkimPassing: false }]) {
+      const c = computePlan(d, empty()).changes.find((x) => x.purpose === 'dmarc')!;
+      expect(c.content).toBe('v=DMARC1; p=none; rua=mailto:dmarc@acme.example; adkim=r; aspf=r');
+      expect(c.note).toBe(DMARC_HOLD_NOTE);
+      expect(c.note).toMatch(/tightened once DKIM passes/);
+    }
+    // DKIM passing: the note goes away; the plan itself still starts in monitoring mode.
+    const ok = computePlan({ ...desired, dkimPassing: true }, empty()).changes.find((x) => x.purpose === 'dmarc')!;
+    expect(ok.content).toMatch(/^v=DMARC1; p=none; /);
+    expect(ok.note).toBeUndefined();
+    // The note does not change the change id, so an approval given before the DKIM check still matches.
+    expect(ok.id).toBe(computePlan(desired, empty()).changes.find((x) => x.purpose === 'dmarc')!.id);
+    // The rua is kept as it was, and left out when the domain has none.
+    expect(computePlan({ ...desired, dmarcRua: null }, empty()).changes.find((x) => x.purpose === 'dmarc')!.content).toBe('v=DMARC1; p=none; adkim=r; aspf=r');
+    // An existing DMARC record is never overwritten, whatever the DKIM status.
+    const z = empty(); z.dmarcTxt = [rec('TXT', '_dmarc.acme.example', 'v=DMARC1; p=reject')];
+    for (const dkimPassing of [true, false]) expect(computePlan({ ...desired, dkimPassing }, z).changes.some((x) => x.purpose === 'dmarc')).toBe(false);
   });
 });
 
@@ -95,6 +115,11 @@ describe('Cloudflare automation (plan → approve → apply → rollback)', () =
     const plan = await planDomainDns(orgId, d.id);
     expect(plan.writesEnabled).toBe(false);
     expect(plan.changes.map((c) => c.purpose)).toEqual(['mx', 'spf', 'dmarc', 'dkim']);
+    // DKIM has not been checked for this domain yet, so the DMARC proposal says why it stays at p=none.
+    expect(plan.changes.find((c) => c.purpose === 'dmarc')).toMatchObject({ content: 'v=DMARC1; p=none; rua=mailto:dmarc@acme.example; adkim=r; aspf=r', note: DMARC_HOLD_NOTE });
+    await q(`UPDATE domains SET dkim_status='pass' WHERE id=$1`, [d.id]);
+    expect((await planDomainDns(orgId, d.id)).changes.find((c) => c.purpose === 'dmarc')!.note).toBeUndefined();
+    await q(`UPDATE domains SET dkim_status='unknown' WHERE id=$1`, [d.id]);
     const ids = Object.fromEntries(plan.changes.map((c) => [c.purpose, c.id]));
 
     await expect(applyDomainDns(admin, d.id, [ids.mx])).rejects.toThrow(/writes are disabled/);

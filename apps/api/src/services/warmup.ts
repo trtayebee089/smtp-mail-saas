@@ -1,3 +1,4 @@
+import { pushDailyLimits } from './serverLimits.js';
 import { config } from '../config.js';
 import { one, q, withTx } from '../db/pool.js';
 import { badRequest } from '../lib/errors.js';
@@ -30,15 +31,19 @@ export async function startWarmup(actor: Actor, input: WarmupInput) {
   if (!(Number.isInteger(increment) && increment >= 1)) throw badRequest('Increment must be at least 1');
   if (!(Number.isInteger(target) && target >= startLimit && target <= 2000)) throw badRequest('Target must be between the start limit and 2000');
   if (!(Number.isInteger(everyDays) && everyDays >= 1 && everyDays <= 30)) throw badRequest('Step interval must be 1–30 days');
-  return withTx(async (db) => {
+  const res = await withTx(async (db) => {
     const rows = await q(
       `UPDATE mailboxes SET daily_limit=$3, warmup_status='ramping', warmup_increment=$4, warmup_target=$5, warmup_every_days=$6,
               warmup_started_at=now(), warmup_last_step_date=${UTC_TODAY}, warmup_note=$7, updated_at=now()
        WHERE org_id=$1 AND id = ANY($2::uuid[]) AND status <> 'disabled' RETURNING id`,
       [actor.orgId, input.mailboxIds, startLimit, increment, target, everyDays, `Started at ${startLimit}/day`], db);
     await audit(actor, 'warmup.start', { type: 'mailbox', id: null }, { mailboxes: rows.length, startLimit, increment, target, everyDays }, db);
-    return { updated: rows.length, skipped: input.mailboxIds.length - rows.length };
+    return { updated: rows.length, skipped: input.mailboxIds.length - rows.length, ids: rows.map((r: any) => r.id as string) };
   });
+  // The mail server enforces the limit itself. One that cannot be reached keeps its old limit; limits:sync repairs it.
+  const { ids, ...out } = res;
+  const pushed = await pushDailyLimits(actor.orgId, ids).catch(() => ({ pushed: 0, failed: ids.length }));
+  return pushed.failed ? { ...out, serverLimitFailed: pushed.failed } : out;
 }
 
 export async function stopWarmup(actor: Actor, mailboxIds: string[]) {
@@ -96,6 +101,7 @@ export async function runWarmupSweep() {
     if (!ok) continue;
     if (d.action === 'hold') counts.held++; else if (d.action === 'complete') counts.completed++; else counts.stepped++;
     if (d.action !== 'hold') await audit(systemActor(m.org_id), 'warmup.step', { type: 'mailbox', id: m.id }, { to: d.next, note: d.note });
+    if (d.action !== 'hold') await pushDailyLimits(m.org_id, [m.id]).catch(() => undefined);
   }
   return counts;
 }

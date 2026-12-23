@@ -1,10 +1,15 @@
 # Production mail host: Postfix + Dovecot + OpenDKIM (infra/mailserver) and its mailbox database.
 # Run from the repository root:  docker compose -f infra/mailserver/vps/docker-compose.yml --env-file infra/mailserver/vps/.env up -d --build
 # setup.sh does all of this (and the firewall, certificate and database roles) for you.
+#
+# The mailbox database is PostgreSQL (default) or MySQL: MAILDB_DRIVER=pgsql|mysql in .env. Each engine is a
+# compose profile of the same name, so only the chosen database runs (setup.sh passes --profile for you; by hand
+# add  --profile pgsql  or  --profile mysql  to the command above).
 name: mailinfra-mail
 
 services:
   maildb:
+    profiles: ["pgsql"]
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -20,6 +25,23 @@ services:
       interval: 5s
       retries: 20
 
+  maildb-mysql:
+    profiles: ["mysql"]
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: mailserver
+      MYSQL_ROOT_PASSWORD: ${MAILDB_PASSWORD:?set MAILDB_PASSWORD}
+    command: ["--default-time-zone=+00:00"]
+    ports:
+      - "${MAILDB_BIND:-127.0.0.1}:3306:3306"
+    volumes:
+      - maildb_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      retries: 30
+
   mailserver:
     build:
       context: ../../..
@@ -33,8 +55,10 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:?set MAIL_HOSTNAME}
       POSTMASTER_ADDRESS: ${POSTMASTER_ADDRESS:?set POSTMASTER_ADDRESS}
       SENDING_IPS: ${SENDING_IPS:-}
+      MAILDB_DRIVER: ${MAILDB_DRIVER:-pgsql}
       DB_HOST: 127.0.0.1
-      DB_PORT: "5432"
+      # Empty = the engine's usual port (5432 or 3306), chosen by the container.
+      DB_PORT: ${MAILDB_PORT:-}
       DB_NAME: mailserver
       DB_USER: mail_reader
       DB_PASSWORD: ${MAIL_READER_PASSWORD:?set MAIL_READER_PASSWORD}
@@ -44,9 +68,9 @@ services:
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /srv/mailserver/dkim:/dkim:ro
       - /srv/mailserver/vmail:/var/vmail
-    depends_on:
-      maildb:
-        condition: service_healthy
+    # No depends_on: the database service differs per engine. The container waits for the database itself
+    # (up to a minute) and setup.sh starts the database first.
 
 volumes:
   maildb:
+  maildb_mysql:

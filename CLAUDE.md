@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-22 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
+_Last updated: 2026-12-23 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -41,19 +41,28 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Latest (2026-12-22, `06db775`, pushed):** Laravel port, next module: **domains and DNS health**. Ported: list/show/create/update/delete of `/api/domains`, the health card (`GET …/health`), CSV import, the read-only DNS check for one domain (`POST …/dns-check`) and the queued check for many (`POST /api/domains/dns-check`, a Laravel job). DNS lookups go through `mikepultz/netdns2` (the new name of the plan's `pear/net_dns2`) so each configured resolver is asked on its own. Not ported yet from that area: the automatic setup after adding a domain (DNS host, registrar and mail server detection), the DNS automation routes (accounts, plan/apply, record manager, Domain Connect) and DKIM keys. Until then the Laravel API answers a new domain with `setup.error` saying automatic setup is not available, and a CSV import reports `autoSetup.ran = 0`.
 
+**Latest (2026-12-23, committed, not pushed):** the rest of the code list was built in one pass.
+- **Laravel port finished.** Every route of the Fastify API now exists in `apps/api-laravel`: mailboxes and provisioning (with the SMTP test, CSV import, bulk allocation, capacity and provider inventory sync), automatic domain setup, DNS automation (accounts, plan/apply/rollback, record manager, Domain Connect), DKIM keys, sending IPs, the deployment check, reputation, dashboard, activity log, tool export and push, go-live, warm-up, the sending API with bounces, suppressions and unsubscribe, and the pilot. Each module has its own route file in `routes/modules/` and schedule file in `routes/schedules/`. Artisan commands: `admin:create`, `keys:generate`, `keys:rotate`, `dkim:export`, `domainconnect:setup`, `mta:check`, `provisioning:recover`, `limits:sync`.
+- **Laravel queues.** Background work runs on Laravel's database queue. `npm run dev:api-laravel` now also starts `worker-laravel` (queues `provisioning`, `mailbox-tests`, `send`, `bounce-poll`, `default`) and `scheduler-laravel`. New migration for `jobs`, `failed_jobs`, `cache`.
+- **Mail server.** New setting `MAILDB_DRIVER` (`pgsql` default, or `mysql`), with MySQL maps, schema and roles. The server now enforces each mailbox's daily limit itself at submission (Postfix policy service, counts recipients, answers 450 over the limit, fails closed). Both APIs write the limit to the mail server when a mailbox is created, when its limit is edited and when warm-up changes it; `limits:sync` backfills existing mailboxes.
+- **Alert for a paused sending IP.** New optional `ALERT_WEBHOOK_URL`: when an IP is paused automatically, one JSON POST goes to that URL (both APIs). Empty = off.
+- **DNS plan.** It already never proposed more than `p=none` for DMARC; it now says so with a note until DKIM passes.
+- **Nuxt panel complete.** Go-live, Reputation, Campaigns, Pilot and Suppressions are real pages. The Fastify API serves the Nuxt build (`apps/web-nuxt/.output/public`), the production image builds it, and **the React panel (`apps/web`) is removed** from the repo.
+- **Unsubscribe test fixed** (it needed full mode set in the test itself).
+
 **In progress / open threads:**
-- **Laravel backend port** (`apps/api-laravel`): ported so far: health, auth, users, API tokens, system, mail servers (providers with vault-backed secrets and health check), and domains with the DNS health check. Next per plan: mailboxes and provisioning, then the automatic domain setup and DNS automation; the provider inventory sync, deployment check and sending IP routes come with those (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md, section 5).
-- **Nuxt panel** (`apps/web-nuxt`): mailbox-mode pages ported (wave 1). Full-mode pages (Go-live, Reputation, Campaigns, Pilot, Suppressions) are placeholders. The API still serves the old React build (`apps/web/dist`).
-- **Deployment:** not live anywhere. Hostinger "Cloud Professional" plan (hPanel, subdomain `smtp.zonhack.com` created) **cannot** run this stack (needs Docker, Postgres/MySQL, Redis, port 25). Needs a VPS. Deployment was cancelled on 2026-12-10; nothing was bought or changed there.
-- **VPS kit** for the mail host is syntax-checked only, never run on a real VPS.
+- **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
+- **Deployment:** not live anywhere. Needs a VPS (see section 7). The VPS kit and `deploy/install.sh` have still never run on a real server.
+- **Panel "sent today"** still comes from the panel's own counter, which outside tools do not touch; the mail server's real count is available through the adapter (`mailboxSendingToday`) but not shown yet.
+- **Not exercised for real:** Laravel jobs under load on a real queue, the IMAP bounce reader against a real inbox, tool pushes (no API keys), the MySQL mail server outside the local check script.
 
 **Next candidates (ask the user which):**
-1. Continue the Laravel port (mailboxes → provisioning → automatic domain setup and DNS automation; providers and domains are done).
-2. Get a VPS, deploy the panel (`deploy/install.sh`) and the mail server (`infra/mailserver/vps/setup.sh`).
+1. Get a VPS, deploy the panel and the mail server.
+2. Cut over to Laravel + MySQL: migrate the data, switch `deploy/` to the Laravel image, retire `apps/api`.
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
-4. Wave 2 of the Nuxt panel, then serve the Nuxt build from the API and retire `apps/web`.
+4. Show the mail server's own "sent today" count in the panel.
 
-**Known failing test:** `sending.test.ts` (unsubscribe) fails when `.env` has `PRODUCT_MODE=mailboxes`; pre-existing, not a regression. Last full run (2026-12-22, mail server container running so nothing skipped): 153 pass, 1 known failure. Laravel (2026-12-22, after the domains module): 56 pass, none skipped.
+**Tests (2026-12-23):** Node 160 pass, none failing (the old unsubscribe failure is fixed; `mta.test.ts` needs the mail server container and must not be run twice within a minute because of the AUTH rate limit). Laravel 278 pass, 1 skipped on purpose. Nuxt typecheck and build clean. MySQL mail server check script: 14 of 14.
 
 ---
 
@@ -72,16 +81,16 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 |---|---|---|
 | API | `apps/api`: Fastify + TypeScript, port **4100** | `apps/api-laravel`: Laravel 13, PHP 8.3 in Docker, port **4200** |
 | DB | PostgreSQL (Docker, **54329**) | MySQL 8.4 (Docker profile `laravel`, **33069**) |
-| Queue | BullMQ + Redis (**63799**) | Laravel queues (planned) |
-| Panel | `apps/web`: React + Vite, port **5180** | `apps/web-nuxt`: Nuxt 4 SPA, port **5181** (→ Fastify) / **5182** (→ Laravel) |
-| Mail server | `infra/mailserver`: Postfix + Dovecot + OpenDKIM (profile `mta`, ports 12525/12587/12143/12993) | same, reading MySQL later |
+| Queue | BullMQ + Redis (**63799**) | Laravel database queue (`worker-laravel`, `scheduler-laravel`) |
+| Panel | `apps/web-nuxt`: Nuxt 4 SPA, port **5181** (→ Fastify), also served built by the API on 4100 (the React panel was removed 2026-12-23) | same panel, port **5182** (→ Laravel) |
+| Mail server | `infra/mailserver`: Postfix + Dovecot + OpenDKIM (profile `mta`, ports 12525/12587/12143/12993), `MAILDB_DRIVER=pgsql` | same image with `MAILDB_DRIVER=mysql` (profile `mta-mysql`, ports 22525/22587/22143/22993) |
 | Prod | `deploy/`: Docker + Caddy (HTTPS, IP-allowlisted panel host, public host serves only `/u/*`) | same idea |
 
 ---
 
 ## 3. Feature inventory
 
-Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in Mailbox mode (`PRODUCT_MODE=mailboxes`) · L = ported to Laravel
+Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in Mailbox mode (`PRODUCT_MODE=mailboxes`) · L = ported to Laravel. **Since 2026-12-23 every row is ported to Laravel**, whatever the older notes in a row say, and the `.tsx` files named below no longer exist (the panel is `apps/web-nuxt` only).
 
 | Area | Feature | Status | Where |
 |---|---|---|---|
@@ -103,6 +112,9 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | Mail servers | Several sending IPs: a fixed pool of 1 to 4 IPs per domain (default 1), least-loaded binding, each mailbox always on the same IP, owner "Change…" with reason | ✅ local | Sending IPs card, `services/sendingIps.ts` |
 | Mail servers | Blocklisted sending IP is paused (450 at submission, no re-routing, manual resume refused while listed); IP blocklist sweep also runs in Mailbox mode; paused IPs on the owner Dashboard | ✅ local | `services/reputation.ts`, `pgsql-sender-transport.cf` |
 | Mail servers | Mandatory settings: postmaster@/abuse@, unknown sender domains refused, bounce lifetime 2 days | ✅ local | `infra/mailserver` |
+| Mail servers | Daily limit per mailbox enforced by the mail server at submission (recipients counted, 450 over the limit, fails closed); both APIs write the limit; `limits:sync` backfill | ✅ local | `infra/mailserver/daily-limit-policy`, `services/serverLimits.ts`, `Services/ServerLimits.php` |
+| Mail servers | Mail server database on PostgreSQL or MySQL (`MAILDB_DRIVER`) | ✅ local | `infra/mailserver`, `docs/mailserver/*.mysql.sql`, `infra/mailserver/check-mysql.mjs` |
+| Mail servers | Webhook alert when a sending IP is paused automatically (`ALERT_WEBHOOK_URL`) | ✅ tested on fakes | `services/alerts.ts`, `Services/Alerts.php` |
 | Maildoso | Inventory import via API (preview, active-only, names) | 🟡 needs PAT | `providers/maildoso.ts` |
 | Maildoso | Account creation | behind `allowCreate=false` (paid) | |
 | Mailboxes | Provisioning queue (create on provider, atomic capacity check, idempotent jobs) | ✅ | Create mailboxes page |
@@ -146,15 +158,15 @@ npm run migrate
 npm run admin:create -w apps/api -- --email you@company.com --name "Your Name"
 ```
 
-Run (each in its own terminal): `npm run dev:api` (4100) · `npm run dev:worker` · `npm run dev:web` (5180) or `npm run dev:web-nuxt` (5181).
+Run (each in its own terminal): `npm run dev:api` (4100) · `npm run dev:worker` · `npm run dev:web-nuxt` (5181). After `npm run build`, port 4100 also serves the built panel.
 
-Laravel: first time `docker compose -p mailinfra --profile laravel run --rm api-laravel composer setup`, then `npm run dev:api-laravel` (4200) and `npm run dev:web-nuxt-laravel` (5182). Only one Nuxt dev server at a time. After a change to `infra/laravel/Dockerfile.dev`, `npm run dev:api-laravel` rebuilds the image. The Laravel dev database (MySQL) is separate from the Fastify one (Postgres) and has its own users (`php artisan admin:create`).
+Laravel: first time `docker compose -p mailinfra --profile laravel run --rm api-laravel composer setup`, then `npm run dev:api-laravel` (4200, plus its queue worker and scheduler) and `npm run dev:web-nuxt-laravel` (5182). After pulling new migrations: `docker compose -p mailinfra --profile laravel exec api-laravel php artisan migrate`. Only one Nuxt dev server at a time. After a change to `infra/laravel/Dockerfile.dev`, `npm run dev:api-laravel` rebuilds the image. The Laravel dev database (MySQL) is separate from the Fastify one (Postgres) and has its own users (`php artisan admin:create`).
 
-Optional: own mail server `docker compose -p mailinfra --profile mta up -d --build mailserver`; SMTP sandbox `npm run sandbox:smtp -w apps/api`.
+Optional: own mail server `docker compose -p mailinfra --profile mta up -d --build mailserver` (MySQL variant: `node infra/mailserver/check-mysql.mjs` starts and checks it); SMTP sandbox `npm run sandbox:smtp -w apps/api`.
 
 Checks: `npm test` (uses `*_test` databases only) · `npm run typecheck` · `npm run build` · `npm run test:laravel`.
 
-Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nuxt`, `web-nuxt-laravel`.
+Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `web-nuxt-laravel`. Laravel tests can run in parallel on separate databases with `-e MI_TEST_DB=mailinfra_w1_test` (to `w8`).
 
 **Moving dev data:** copy `.env` (especially `CREDENTIAL_KEYS`) and a Postgres dump privately. Without the same keys, stored mailbox passwords cannot be decrypted. Local-only files (gitignored): `.env`, `.env.nuxt-check` (local test logins), `*.csv` (Maildoso exports with passwords), `recordings/`.
 
@@ -192,6 +204,9 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 | 2026-12-12 | "IP rotation" built as one fixed sending IP per domain (rotation = evasion, refused) | user / project rules |
 | 2026-12-22 | One IP per domain widened to a fixed pool of 1 to 4 IPs per domain with pause-on-listing, after the Maildoso build guide. Refused from that guide: auto-swapping listed IPs for spares, spreading over many networks, sender-domain rotation, generated warm-up replies | user ("Build the pool") / project rules |
 | 2026-12-22 | Laravel `dovecot_sql` adapter talks to the mail server's Postgres database through `pdo_pgsql`; moving that database to MySQL stays a later step (plan decision D4) | Claude, following the migration plan |
+| 2026-12-23 | "Complete all the code left to build": Laravel port finished, mail server daily limit and MySQL option, pause alert, Nuxt full-mode pages, React panel removed | user |
+| 2026-12-23 | Over the daily limit the mail server answers a temporary 450 and never moves mail to another mailbox or IP; if its database is unreachable it defers mail (fails closed) | Claude, following the project rules |
+| 2026-12-23 | Pause alert goes to a webhook URL only (`ALERT_WEBHOOK_URL`); no email channel | Claude |
 
 ---
 
@@ -226,6 +241,8 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 | Whisper (local) | Transcribing the supervisor's voice note (`recordings/*.ogg`) |
 | Kokoro TTS (`kokoro-onnx==0.4.7`, `soundfile`, model files ~350 MB, not in git) | Voiceover: `docs/walkthrough/kokoro_tts.py`, voice `af_heart`, speed 0.95 |
 | `mikepultz/netdns2` (Composer, in `apps/api-laravel`) | DNS lookups against chosen resolvers for the Laravel DNS health check |
+| `webklex/php-imap` (Composer, in `apps/api-laravel`) | IMAP reading for bounce polling and seed inbox checks |
+| Parallel subagents (`Agent`), one per module with its own route file and test database | Finishing the Laravel port, mail server and Nuxt pages on 2026-12-23 |
 
 ### Recommended for continuing work
 - `superpowers:brainstorming` → `superpowers:writing-plans` → `superpowers:executing-plans` for each new module (e.g. the next Laravel module).
@@ -250,3 +267,4 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web`, `web-nux
 - **2026-12-17:** created this `CLAUDE.md` tracker.
 - **2026-12-22:** ran the project; reviewed the Maildoso build guide (Google Doc) and built the fixed sending IP pool with pause-on-listing; continued the Laravel port (mail servers module).
 - **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme; other pages matched to it, small-screen menu fixed, MailVolt brand and logo.
+- **2026-12-23:** "anything left to build?", then "complete all of the code list": finished the Laravel port, mail server daily limit and MySQL option, pause alert, Nuxt full-mode pages; removed the React panel.

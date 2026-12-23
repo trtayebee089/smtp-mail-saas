@@ -4,23 +4,26 @@ namespace App\Http\Controllers;
 
 use App\Jobs\CheckDomainDns;
 use App\Services\Domains;
+use App\Services\DomainSetup;
 use App\Support\ApiError;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Domains. Port of the /api/domains routes in apps/api/src/routes/index.ts
  * (reading: viewer, adding and changing: operator, suspending and deleting: admin).
  *
- * Not ported yet: the automatic setup after a domain is added (DNS host, registrar and mail server detection).
- * Until it is, a new domain is returned with setup.error saying so; nothing is guessed.
+ * A new domain gets the automatic setup (DNS host, registrar and mail server detection, all read-only) unless the
+ * caller sends autoSetup: false. Detection never blocks the domain from being added.
  */
 class DomainController extends Controller
 {
-    private const SETUP_NOT_PORTED = 'Automatic setup is not available on this API yet. Choose the mail server on the domain and run the DNS check.';
+    /** Imports larger than this skip the automatic setup; "Detect & link all" on the DNS page covers them. */
+    private const AUTO_SETUP_IMPORT_MAX = 25;
 
     /** @return array<string, mixed> */
     private static function rules(bool $partial): array
@@ -84,13 +87,20 @@ class DomainController extends Controller
 
     public function store(Request $request): array
     {
+        $actor = $this->actor($request);
         $b = $this->body($request, [...self::rules(false), 'autoSetup' => ['sometimes', self::strictBool()]]);
-        $d = Domains::create($this->actor($request), $b);
+        $d = Domains::create($actor, $b);
         if (($b['autoSetup'] ?? true) === false) {
             return $d;
         }
+        // Detection never blocks the domain from being added: a failure is reported, the domain stays.
+        try {
+            $setup = DomainSetup::autoSetupDomain($actor, $d['id'], ['capacityGiven' => isset($b['mailboxCapacity'])]);
+        } catch (Throwable $e) {
+            $setup = ['error' => $e->getMessage()];
+        }
 
-        return [...$d, 'setup' => ['error' => self::SETUP_NOT_PORTED]];
+        return [...Domains::get($actor->orgId, $d['id']), 'setup' => $setup];
     }
 
     public function import(Request $request): array
@@ -98,10 +108,24 @@ class DomainController extends Controller
         $b = $this->body($request, [
             'csv' => 'required|string|min:1|max:5000000', 'providerId' => ['sometimes', 'nullable', 'uuid'], 'autoSetup' => ['sometimes', self::strictBool()],
         ]);
-        $res = Domains::importCsv($this->actor($request), $b['csv'], $b['providerId'] ?? null);
+        $actor = $this->actor($request);
+        $res = Domains::importCsv($actor, $b['csv'], $b['providerId'] ?? null);
+        $created = array_values(array_filter(array_map(fn ($r) => $r['result'] === 'created' ? ($r['id'] ?? null) : null, $res['results'])));
+        // Small imports get the same automatic setup as a single domain; large ones use "Detect & link all" on the DNS page.
+        if (($b['autoSetup'] ?? true) === false || ! $created || count($created) > self::AUTO_SETUP_IMPORT_MAX) {
+            return [...$res, 'autoSetup' => ['ran' => 0, 'skipped' => count($created)]];
+        }
+        $ran = 0;
+        foreach ($created as $id) {
+            try {
+                DomainSetup::autoSetupDomain($actor, $id, ['capacityGiven' => true]);
+                $ran++;
+            } catch (Throwable) {
+                // one domain's failed detection does not stop the others; it can be re-run from the domain page
+            }
+        }
 
-        // Automatic setup is not ported yet, so it runs for none of the new domains.
-        return [...$res, 'autoSetup' => ['ran' => 0, 'skipped' => $res['summary']['created']]];
+        return [...$res, 'autoSetup' => ['ran' => $ran, 'skipped' => 0]];
     }
 
     public function update(Request $request, string $id): array

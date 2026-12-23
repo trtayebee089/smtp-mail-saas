@@ -1,0 +1,101 @@
+#!/bin/bash
+# Postfix policy service: the daily sending limit of each mailbox, enforced where the mail is submitted.
+#
+# Postfix (submission port, smtpd_end_of_data_restrictions) asks once per message, after the whole message has
+# arrived and before it is queued. This script adds the message's accepted recipients to the mailbox's count for
+# the current UTC day (mail_send_counters) and answers:
+#   DUNNO                    under the limit (Postfix carries on and accepts the message)
+#   450 4.7.1 ...            the limit is reached: a temporary error, so the sending tool keeps the message and
+#                            retries later. Nothing is moved to another mailbox or another IP.
+#   451 4.3.0 ...            the database cannot be reached: fail closed, mail is deferred rather than let
+#                            through without a limit.
+# The check and the increment are ONE SQL statement, so two messages arriving together cannot both take the last
+# place. A message that would go over the limit is refused whole and adds nothing to the count.
+#
+# mail_users.daily_limit: a number = at most that many recipients a UTC day; 0 = the mailbox may not send (the
+# panel treats 0 the same way); NULL = the panel has not set a limit, so the mail is counted but not limited.
+# Not counted: a message whose only recipient is postmaster@ or abuse@ (reports to role addresses always pass).
+# Bounces and other mail the server generates itself never reach this service (it is on the submission port only).
+set -u
+
+CONF="${POLICY_CONF:-/etc/mailserver/policy.env}"
+# shellcheck disable=SC1090
+. "$CONF" || { echo "daily-limit-policy: cannot read $CONF" >&2; exit 1; }
+
+UNAVAILABLE='451 4.3.0 Sending limit check is temporarily unavailable, try again later'
+note() { logger -t postfix/policy-limit -p mail.warning -- "$*" 2>/dev/null || true; }
+hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+
+# Prints one word for mailbox $1 (already lower-case) and $2 recipients: ok | over:<limit> | nouser. Fails on a database error.
+# The mailbox name only ever reaches SQL as hex digits, so no quoting in it can change the statement.
+count_and_check() {
+  local u n="$2"
+  u="$(hex "$1")"
+  [[ "$u" =~ ^[0-9a-f]+$ && "$n" =~ ^[0-9]+$ ]] || return 1
+  if [[ "$MAILDB_DRIVER" == mysql ]]; then
+    MYSQL_PWD="$DB_PASSWORD" timeout 20 mariadb --no-defaults --connect-timeout=5 -N -B \
+      -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -D "$DB_NAME" -e "
+      SET @u := CONVERT(UNHEX('$u') USING utf8mb4) COLLATE utf8mb4_bin;
+      INSERT INTO mail_send_counters (email, day, sent)
+        SELECT u.email, UTC_DATE(), $n FROM mail_users u
+         WHERE u.email = @u AND u.active AND (u.daily_limit IS NULL OR $n <= u.daily_limit)
+        ON DUPLICATE KEY UPDATE sent = IF(u.daily_limit IS NULL OR mail_send_counters.sent + $n <= u.daily_limit,
+                                         mail_send_counters.sent + $n, mail_send_counters.sent);
+      SET @changed := ROW_COUNT();
+      SELECT CASE WHEN @changed > 0 THEN 'ok'
+                  WHEN NOT EXISTS (SELECT 1 FROM mail_users WHERE email = @u AND active) THEN 'nouser'
+                  ELSE CONCAT('over:', (SELECT daily_limit FROM mail_users WHERE email = @u)) END;"
+  else
+    PGPASSWORD="$DB_PASSWORD" PGCONNECT_TIMEOUT=5 timeout 20 psql -X -q -t -A -v ON_ERROR_STOP=1 \
+      -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -c "
+      WITH u AS (SELECT email, daily_limit FROM mail_users
+                  WHERE email = convert_from(decode('$u', 'hex'), 'UTF8') AND active),
+      ins AS (
+        INSERT INTO mail_send_counters AS c (email, day, sent, updated_at)
+          SELECT email, (now() AT TIME ZONE 'UTC')::date, $n, now() FROM u WHERE daily_limit IS NULL OR $n <= daily_limit
+        ON CONFLICT (email, day) DO UPDATE SET sent = c.sent + EXCLUDED.sent, updated_at = now()
+          WHERE (SELECT daily_limit FROM u) IS NULL OR c.sent + EXCLUDED.sent <= (SELECT daily_limit FROM u)
+        RETURNING 1)
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM ins) THEN 'ok'
+                  WHEN NOT EXISTS (SELECT 1 FROM u) THEN 'nouser'
+                  ELSE 'over:' || (SELECT daily_limit FROM u) END;"
+  fi
+}
+
+decide() {
+  local user="${ATTR[sasl_username]:-}" state="${ATTR[protocol_state]:-}" n="${ATTR[recipient_count]:-}" rcpt="${ATTR[recipient]:-}"
+  # Only authenticated submissions are limited, and each message is counted once: at the end of its data.
+  [[ -n "$user" && "$state" == END-OF-MESSAGE ]] || { echo DUNNO; return; }
+  [[ "$n" =~ ^[0-9]{1,9}$ ]] && (( 10#$n > 0 )) || n=1
+  n=$((10#$n))
+  user="${user,,}"; rcpt="${rcpt,,}"
+  if (( n == 1 )) && [[ "$rcpt" == postmaster@* || "$rcpt" == abuse@* ]]; then echo DUNNO; return; fi
+  local out
+  if ! out="$(count_and_check "$user" "$n" 2>/dev/null)"; then
+    note "database check failed for $user: mail deferred"
+    echo "$UNAVAILABLE"; return
+  fi
+  out="${out//[$'\r\n ']/}"
+  case "$out" in
+    ok) echo DUNNO ;;
+    over:0) echo '450 4.7.1 Sending is turned off for this mailbox (its daily sending limit is 0)' ;;
+    over:*) if [[ "${out#over:}" =~ ^[0-9]+$ ]]; then
+              echo "450 4.7.1 Daily sending limit reached for this mailbox (${out#over:} a day), try again tomorrow"
+            else note "unexpected answer for $user"; echo "$UNAVAILABLE"; fi ;;
+    nouser) echo '450 4.7.1 This mailbox is not active' ;;
+    *) note "unexpected answer for $user"; echo "$UNAVAILABLE" ;;
+  esac
+}
+
+# Postfix policy protocol: name=value lines, an empty line ends the request; the answer is "action=...\n\n".
+declare -A ATTR=()
+while IFS= read -r line; do
+  line="${line%$'\r'}"
+  if [[ -z "$line" ]]; then
+    printf 'action=%s\n\n' "$(decide)"
+    ATTR=()
+  elif [[ "$line" == *=* ]]; then
+    ATTR["${line%%=*}"]="${line#*=}"
+  fi
+done
+exit 0

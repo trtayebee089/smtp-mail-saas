@@ -14,6 +14,7 @@
     "admin:create": "tsx src/cli/create-admin.ts",
     "keys:generate": "tsx src/cli/generate-key.ts",
     "keys:rotate": "tsx src/cli/rotate-credentials.ts",
+    "limits:sync": "tsx src/cli/sync-limits.ts",
     "test": "vitest run",
     "sandbox:smtp": "tsx src/cli/dev-smtp-sandbox.ts",
     "dkim:export": "tsx src/cli/export-opendkim.ts",

@@ -10,13 +10,21 @@ set -euo pipefail
 : "${DB_USER:?DB_USER is required}"
 : "${DB_PASSWORD:?DB_PASSWORD is required}"
 : "${POSTMASTER_ADDRESS:?POSTMASTER_ADDRESS is required (a monitored mailbox for postmaster@ and abuse@ of every domain)}"
-export DB_PORT="${DB_PORT:-5432}"
+# Which database engine holds the mailboxes: pgsql (default) or mysql. It picks the Postfix map set
+# (pgsql-*.cf / mysql-*.cf), the Dovecot SQL driver and the client used below. The tables are the same.
+export MAILDB_DRIVER="${MAILDB_DRIVER:-pgsql}"
+case "$MAILDB_DRIVER" in
+  pgsql) default_db_port=5432 ;;
+  mysql) default_db_port=3306 ;;
+  *) echo "[mailserver] MAILDB_DRIVER must be 'pgsql' or 'mysql' (got '$MAILDB_DRIVER')" >&2; exit 1 ;;
+esac
+export DB_PORT="${DB_PORT:-$default_db_port}"
 export RELAYHOST="${RELAYHOST:-}"
 export MILTER_DEFAULT_ACTION="${MILTER_DEFAULT_ACTION:-tempfail}"
 export TLS_CERT="${TLS_CERT:-/etc/mailserver/tls/fullchain.pem}"
 export TLS_KEY="${TLS_KEY:-/etc/mailserver/tls/privkey.pem}"
 DKIM_SOURCE="${DKIM_SOURCE:-/dkim}"
-VARS='${MAIL_HOSTNAME} ${DB_HOST} ${DB_PORT} ${DB_NAME} ${DB_USER} ${DB_PASSWORD} ${RELAYHOST} ${MILTER_DEFAULT_ACTION} ${TLS_CERT} ${TLS_KEY} ${POSTMASTER_ADDRESS}'
+VARS='${MAILDB_DRIVER} ${MAIL_HOSTNAME} ${DB_HOST} ${DB_PORT} ${DB_NAME} ${DB_USER} ${DB_PASSWORD} ${RELAYHOST} ${MILTER_DEFAULT_ACTION} ${TLS_CERT} ${TLS_KEY} ${POSTMASTER_ADDRESS}'
 
 log() { echo "[mailserver] $*"; }
 
@@ -34,26 +42,36 @@ fi
 chmod 600 "$TLS_KEY"
 
 # ---- Database: wait for it; apply the schema only when explicitly asked (development) ----
-export PGPASSWORD="$DB_PASSWORD"
+if [[ "$MAILDB_DRIVER" == mysql ]]; then
+  db_sql() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --connect-timeout=5 -N -B -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -D "$DB_NAME" "$@"; }
+  db_ping() { db_sql -e 'SELECT 1'; }
+  db_apply_schema() { db_sql < /opt/mailserver/schema.mysql.sql; }
+else
+  db_sql() { PGPASSWORD="$DB_PASSWORD" PGCONNECT_TIMEOUT=5 psql -X -q -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" "$@"; }
+  db_ping() { db_sql -tAc 'SELECT 1'; }
+  db_apply_schema() { db_sql -v ON_ERROR_STOP=1 -f /opt/mailserver/schema.sql; }
+fi
 for i in $(seq 1 30); do
-  psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc 'SELECT 1' >/dev/null 2>&1 && break
-  [[ $i == 30 ]] && { log "Database $DB_HOST:$DB_PORT/$DB_NAME is not reachable"; exit 1; }
+  db_ping >/dev/null 2>&1 && break
+  [[ $i == 30 ]] && { log "Database ($MAILDB_DRIVER) $DB_HOST:$DB_PORT/$DB_NAME is not reachable"; exit 1; }
   sleep 2
 done
 if [[ "${APPLY_SCHEMA:-false}" == "true" ]]; then
-  log "Applying mail-server schema to $DB_NAME"
-  psql -q -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /opt/mailserver/schema.sql
+  log "Applying mail-server schema ($MAILDB_DRIVER) to $DB_NAME"
+  db_apply_schema
 fi
-unset PGPASSWORD
+log "Mailbox database: $MAILDB_DRIVER at $DB_HOST:$DB_PORT/$DB_NAME"
 
 # ---- Render configuration ----
 render() { envsubst "$VARS" < "/opt/mailserver/conf/$1" > "$2"; }
 render main.cf /etc/postfix/main.cf
-for f in pgsql-domains.cf pgsql-users.cf pgsql-sender-login.cf pgsql-sender-transport.cf pgsql-aliases.cf; do
+for n in domains users sender-login sender-transport aliases; do
+  f="${MAILDB_DRIVER}-${n}.cf"
   render "$f" "/etc/postfix/$f"; chown root:postfix "/etc/postfix/$f"; chmod 640 "/etc/postfix/$f"
 done
 render dovecot.conf /etc/dovecot/dovecot.conf
-render dovecot-sql.conf.ext /etc/dovecot/dovecot-sql.conf.ext
+if [[ "$MAILDB_DRIVER" == mysql ]]; then render dovecot-sql-mysql.conf.ext /etc/dovecot/dovecot-sql.conf.ext
+else render dovecot-sql.conf.ext /etc/dovecot/dovecot-sql.conf.ext; fi
 chown root:dovecot /etc/dovecot/dovecot-sql.conf.ext; chmod 640 /etc/dovecot/dovecot-sql.conf.ext
 render opendkim.conf /etc/opendkim.conf
 
@@ -71,6 +89,15 @@ postconf -P \
   'submission/inet/smtpd_relay_restrictions=permit_sasl_authenticated,reject' \
   'submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject' \
   'submission/inet/milter_macro_daemon_name=ORIGINATING'
+# Daily sending limit per mailbox: a policy service asked once per message at the end of DATA on the submission
+# port, where the authenticated mailbox and the number of accepted recipients are known (daily-limit-policy).
+# It runs as its own unprivileged user and reads the database settings from a file only that user's group can read.
+mkdir -p /etc/mailserver
+{ for v in MAILDB_DRIVER DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD; do printf '%s=%q\n' "$v" "${!v}"; done; } > /etc/mailserver/policy.env
+chown root:policyd /etc/mailserver/policy.env; chmod 640 /etc/mailserver/policy.env
+postconf -M 'policy-limit/unix=policy-limit unix - n n - 0 spawn user=policyd argv=/usr/local/bin/daily-limit-policy'
+# (postconf -P takes no spaces in a value, so the restriction itself is the main.cf setting submission_end_of_data_restrictions.)
+postconf -P 'submission/inet/smtpd_end_of_data_restrictions=$submission_end_of_data_restrictions'
 # postmaster@/abuse@ of the server's own hostname.
 printf 'postmaster@%s %s\nabuse@%s %s\n' "$MAIL_HOSTNAME" "$POSTMASTER_ADDRESS" "$MAIL_HOSTNAME" "$POSTMASTER_ADDRESS" > /etc/postfix/static-aliases
 

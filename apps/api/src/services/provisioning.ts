@@ -244,7 +244,7 @@ export async function runProvisioningJob(jobId: string, opts: RunOptions): Promi
       }
       let remote;
       try {
-        remote = await adapter.createMailbox({ email: m.email, firstName: m.first_name ?? m.local_part, lastName: m.last_name ?? '-', password, domainTransports });
+        remote = await adapter.createMailbox({ email: m.email, firstName: m.first_name ?? m.local_part, lastName: m.last_name ?? '-', password, domainTransports, dailyLimit: m.daily_limit });
       } catch (e) {
         const perm = e instanceof ProviderError ? e.permanent : false;
         throw new StepFailure('provision', (e as Error).message, perm);

@@ -4,11 +4,14 @@ namespace Tests\Feature;
 
 use App\Jobs\CheckDomainDns;
 use App\Support\Passwords;
+use App\Support\Rdap;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\FakeDns;
+use Tests\Support\FakeNs;
 use Tests\TestCase;
 
 /** Domains and their DNS health check: same paths, JSON and rules as the Fastify routes. Nothing here touches real DNS. */
@@ -35,6 +38,17 @@ class DomainsTest extends TestCase
         ]);
         // Any DNS check in a test asks this table, never a real resolver.
         $this->app->instance('dns.lookups', [new FakeDns]);
+        // The automatic setup after adding a domain asks these fakes: nameservers, then the registry (RDAP) for the registrar.
+        $this->app->instance('dns.ns_lookup', new FakeNs(['plain.example' => ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com']]));
+        Rdap::resetCache();
+        Http::preventStrayRequests();
+        Http::fake([
+            'data.iana.org/rdap/dns.json' => Http::response(['version' => '1.0', 'services' => [[['example'], ['https://rdap.registry.example/v1/']]]]),
+            'rdap.registry.example/v1/domain/plain.example' => Http::response(['ldhName' => 'plain.example', 'entities' => [
+                ['roles' => ['registrar'], 'vcardArray' => ['vcard', [['version', (object) [], 'text', '4.0'], ['fn', (object) [], 'text', 'Example Registrar, LLC']]]],
+            ]]),
+            'rdap.registry.example/*' => Http::response(['errorCode' => 404], 404),
+        ]);
     }
 
     private function actingAsRole(string $role): static
@@ -80,9 +94,30 @@ class DomainsTest extends TestCase
         $op->postJson('/api/domains', [])->assertStatus(400)->assertJsonPath('error', 'validation_error');
         $this->assertSame(1, DB::table('domains')->count());
 
-        // Without a provider the capacity falls back to 10; automatic setup is not ported, and says so.
-        $op->postJson('/api/domains', ['name' => 'plain.example'])->assertOk()->assertJsonPath('mailbox_capacity', 10)->assertJsonPath('provider_id', null)
-            ->assertJsonPath('setup.error', 'Automatic setup is not available on this API yet. Choose the mail server on the domain and run the DNS check.');
+        // Added by name only: the automatic setup detects the DNS host and the registrar, picks the only mail server
+        // (with its capacity) and returns the records still to add. It reads; it writes no DNS.
+        $res = $op->postJson('/api/domains', ['name' => 'plain.example'])->assertOk()->assertJson([
+            'provider_id' => $this->providerId, 'mailbox_capacity' => 5, 'registrar' => 'Example Registrar, LLC', 'dns_provider' => 'Cloudflare',
+            'setup' => [
+                'dnsHost' => ['detected' => 'Cloudflare', 'link' => 'no_account', 'account' => null, 'message' => 'Add a Cloudflare API account to automate this domain'],
+                'registrar' => ['status' => 'found', 'value' => 'Example Registrar, LLC'],
+                'provider' => ['status' => 'only_provider', 'id' => $this->providerId, 'name' => 'Test provider', 'message' => 'Test provider is the only mail provider configured'],
+                'connect' => ['recommended' => 'manual', 'upToDate' => false, 'detected' => ['kind' => 'cloudflare', 'apiSupported' => true, 'error' => null],
+                    'domainConnect' => ['status' => 'unsupported'], 'manual' => ['missing' => 3]],
+            ],
+        ]);
+        $this->assertSame(['mx:false', 'spf:false', 'dmarc:false'], array_map(fn ($r) => $r['group'].':'.json_encode($r['present']), $res->json('setup.connect.manual.records')));
+        $this->assertSame('only_provider', json_decode(DB::table('domains')->where('name', 'plain.example')->value('auto_setup'), true)['provider']['status']);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'domain.auto_setup')->count());
+
+        // A capacity the operator typed is kept, and a failing detection never blocks the domain: it is reported.
+        $op->postJson('/api/domains', ['name' => 'typed.example', 'mailboxCapacity' => 2])->assertOk()->assertJsonPath('mailbox_capacity', 2)
+            ->assertJsonPath('provider_id', $this->providerId)->assertJsonPath('setup.registrar.status', 'not_found');
+        $this->app->instance('dns.ns_lookup', FakeNs::down());
+        $this->app->instance('dns.lookups', [FakeDns::down()]);
+        $op->postJson('/api/domains', ['name' => 'dark.example'])->assertOk()->assertJsonPath('setup.dnsHost.link', 'error')
+            ->assertJsonPath('setup.dnsHost.message', 'Nameserver lookup failed: SERVFAIL')->assertJsonPath('setup.provider.status', 'only_provider');
+        $this->assertSame(4, DB::table('domains')->count());
     }
 
     public function test_roles_viewers_read_operators_change_admins_suspend_and_delete(): void
@@ -269,7 +304,7 @@ class DomainsTest extends TestCase
             ."p.example,,Nobody,,\n"
             ."c.example,,,many,\n";
         $res = $op->postJson('/api/domains/import', ['csv' => $csv])->assertOk()->assertJson([
-            'summary' => ['total' => 7, 'created' => 2, 'duplicate' => 2, 'invalid' => 3], 'autoSetup' => ['ran' => 0, 'skipped' => 2],
+            'summary' => ['total' => 7, 'created' => 2, 'duplicate' => 2, 'invalid' => 3], 'autoSetup' => ['ran' => 2, 'skipped' => 0],
         ]);
         $this->assertSame([
             // Row numbers count data rows (header = row 1); empty lines are skipped, as in the Node import.
@@ -281,11 +316,18 @@ class DomainsTest extends TestCase
         $one = DB::table('domains')->where('name', 'new-one.example')->first();
         $this->assertSame([$this->providerId, 5, 'Porkbun', "line one\nline two"], [$one->provider_id, $one->mailbox_capacity, $one->registrar, $one->notes]);
         $two = DB::table('domains')->where('name', 'new-two.example')->first();
-        $this->assertSame([null, 3], [$two->provider_id, $two->mailbox_capacity]);
+        // The automatic setup gave the row without a provider the only mail server; the capacity from the file is kept.
+        $this->assertSame([$this->providerId, 3], [$two->provider_id, $two->mailbox_capacity]);
+        $this->assertSame(2, DB::table('audit_logs')->where('action', 'domain.auto_setup')->count());
         $this->assertSame(2, json_decode(DB::table('audit_logs')->where('action', 'domain.import_csv')->value('metadata'), true)['created']);
 
         $op->postJson('/api/domains/import', ['csv' => "domain,notes\nbroken.example\n"])->assertStatus(400)->assertJsonPath('error', 'bad_request');
-        $op->postJson('/api/domains/import', ['csv' => "domain\ndefault.example\n", 'providerId' => $this->providerId])->assertOk();
+        $op->postJson('/api/domains/import', ['csv' => "domain\ndefault.example\n", 'providerId' => $this->providerId, 'autoSetup' => false])->assertOk()
+            ->assertJsonPath('autoSetup', ['ran' => 0, 'skipped' => 1]);
+        // More than 25 new domains: the automatic setup is left to "Detect & link all".
+        $many = "domain\n".implode("\n", array_map(fn ($i) => "bulk-$i.example", range(1, 26)))."\n";
+        $op->postJson('/api/domains/import', ['csv' => $many])->assertOk()->assertJsonPath('summary.created', 26)->assertJsonPath('autoSetup', ['ran' => 0, 'skipped' => 26]);
+        $this->assertSame(2, DB::table('audit_logs')->where('action', 'domain.auto_setup')->count());
         $this->assertSame($this->providerId, DB::table('domains')->where('name', 'default.example')->value('provider_id'));
         $this->actingAsRole('viewer')->postJson('/api/domains/import', ['csv' => "domain\nx.example\n"])->assertStatus(403);
     }

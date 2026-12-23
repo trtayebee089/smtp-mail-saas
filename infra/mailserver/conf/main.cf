@@ -15,12 +15,12 @@ message_size_limit = 26214400
 alias_maps =
 alias_database =
 
-# ---- Virtual mailboxes (read from the mail-server database) ----
-virtual_mailbox_domains = pgsql:/etc/postfix/pgsql-domains.cf
-virtual_mailbox_maps = pgsql:/etc/postfix/pgsql-users.cf
+# ---- Virtual mailboxes (read from the mail-server database; MAILDB_DRIVER picks the pgsql-*.cf or mysql-*.cf maps) ----
+virtual_mailbox_domains = ${MAILDB_DRIVER}:/etc/postfix/${MAILDB_DRIVER}-domains.cf
+virtual_mailbox_maps = ${MAILDB_DRIVER}:/etc/postfix/${MAILDB_DRIVER}-users.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 # postmaster@ and abuse@ of every domain (RFC 5321 / RFC 2142) plus explicit forwards from mail_aliases.
-virtual_alias_maps = pgsql:/etc/postfix/pgsql-aliases.cf, texthash:/etc/postfix/static-aliases
+virtual_alias_maps = ${MAILDB_DRIVER}:/etc/postfix/${MAILDB_DRIVER}-aliases.cf, texthash:/etc/postfix/static-aliases
 # The server's own hostname receives postmaster@/abuse@ too (mail to it is routed by its A record).
 virtual_alias_domains = ${MAIL_HOSTNAME}
 
@@ -45,7 +45,7 @@ smtpd_sasl_type = dovecot
 smtpd_sasl_path = private/auth
 smtpd_sasl_auth_enable = no
 # An authenticated user may only send as their own address (no spoofing other senders).
-smtpd_sender_login_maps = pgsql:/etc/postfix/pgsql-sender-login.cf
+smtpd_sender_login_maps = ${MAILDB_DRIVER}:/etc/postfix/${MAILDB_DRIVER}-sender-login.cf
 
 # ---- Port 25: accept mail for our own domains only, never relay ----
 smtpd_helo_restrictions = permit_mynetworks, reject_invalid_helo_hostname, reject_non_fqdn_helo_hostname
@@ -54,7 +54,15 @@ smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_
 smtpd_recipient_restrictions = reject_non_fqdn_recipient, permit_mynetworks, reject_unauth_destination, reject_unknown_recipient_domain
 smtpd_data_restrictions = reject_unauth_pipelining
 
-# ---- Abuse limits (connection level; per-mailbox sending quotas are enforced by the panel) ----
+# ---- Abuse limits (connection level) ----
+# The per-mailbox daily sending limit is enforced on the submission port by the policy service
+# private/policy-limit (see entrypoint.sh and daily-limit-policy). If that service cannot answer, mail is
+# deferred (4xx), never let through unlimited.
+smtpd_policy_service_default_action = 451 4.3.5 Sending limit check is temporarily unavailable, try again later
+smtpd_policy_service_timeout = 30s
+policy-limit_time_limit = 3600s
+# Used by the submission service only (master.cf, set in entrypoint.sh): asked once per message at the end of DATA.
+submission_end_of_data_restrictions = check_policy_service unix:private/policy-limit
 anvil_rate_time_unit = 60s
 smtpd_client_connection_rate_limit = 60
 smtpd_client_auth_rate_limit = 20
@@ -66,7 +74,7 @@ smtpd_hard_error_limit = 10
 # Each mailbox leaves through one fixed IP (and HELO name) of its domain's small fixed pool (transports generated
 # from SENDING_IPS at start). A paused IP defers its mail; it is never re-routed to another IP.
 # Domains with no transport use the default smtp transport: the server's primary IP and $myhostname.
-sender_dependent_default_transport_maps = pgsql:/etc/postfix/pgsql-sender-transport.cf
+sender_dependent_default_transport_maps = ${MAILDB_DRIVER}:/etc/postfix/${MAILDB_DRIVER}-sender-transport.cf
 # Be polite to receivers: modest parallelism per destination, back off on failures.
 default_destination_concurrency_limit = 10
 default_destination_recipient_limit = 50

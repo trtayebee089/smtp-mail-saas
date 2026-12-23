@@ -1,0 +1,29 @@
+{
+  "note": "TEST-ONLY key made for this fixture; it signs nothing real. Produced by apps/api/src/lib/domainConnect.ts (Node) so the PHP port can be checked against it.",
+  "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCoSIwuvMs7Wg5j\nVvUXPyJZJmCSIGJ2Duw/8/MZ9Qz34Kaau2dJ0/qs07Ft/5K2ej5mR1eWlWEKo4jA\nMzqKJVm//QKzhccZzEyLgsOSmQM3q1C0xCRh3aTnln2xyEZOiDgxu1IP7sZah4hU\n4AXtZ97uas3ziYK3mEoHM0Et0mrxW5yoXZ8/F8W/G5XM1a9aIGKE4YW8gvJXUSeD\nK+DdiOAXM/cVEEmqA1aJ2ZeFprSPonwNUbZ2uNxJt0D5N/tGk1hGuE08kkXC+eHM\nzifRrT62hHyC172WacJU2U597Ndbd1KTDvTdD3y2v0ScnYHTjGvWQS1cdYLIg8CY\nwWFGFM9FAgMBAAECggEAD1rvT6Ryduv0vCPHIWPlYnUaArtpwJQEAqHj4M53bHbX\nPO80sYviJ7r5Saw0Wuo0n2iLGXZv8GSTqdYC1XArDFWt1WuziysVIPXBmrLTlFTR\nfG0ZVMTAs1EMDxjTMX9EgWUyS7nh54jOa9A1OkBsGx0rxbkacF45AwcuP1wf3f30\nFAdzTe/pd2g3acS4CzHLle3QLtryv7HygSari5xEonfAj/t1PK8oX5LB8teuLzP7\n0HQIyxf/Pt3C1k5+306uaM3Uo6Aajny5MTMneOE2CxnN/LCNOL1/WTctvLT/BCpk\nGHbwErxeaNdlzTZCFlNu3bWFOO/CAHd/Ctl3fLRfgQKBgQDaZfF4Jr/kZpL9F2KE\n7moMhIXwanE6gU5YV5WggjtmQg4h1tmGaR6nZ2AD/k9x4yFXDIaYIeyNrUKnO+vT\ndVDPlCWydEdi6Pf7A9UTkkq63jUy9i6D86kU2e7e+ABMIZFEven53ZCorWZCsr1M\nk88Sv5JC+6L1Gswk4MS8+27vjQKBgQDFQcH4oV3mK20T6i9zB3WpEDkS+vJQH8jW\nOsbaX2uaa/3OD/qbLYbM+/vSpZSE/ZQF0bWpEiciTy8tLAfz2vQ0eINNffGT+LCT\n0uPRHv3fnWkY+4OkbsBU1ZA9A1L0qKEIvpUeM4heWDX2PksXFhBY3lRgbUflg4dX\nH5BR1Vs0mQKBgQCoQvpzE4esNMrya13gBL93vXJj894gsRbnQTNqYmvZMPMqZxlY\nUQzo9OAos3oJyHAbXO8lrp1N2jsMFUJvvGbyRrV0c9m7/rlvj1hOp9sjdaePB9R2\nnPebtPwwlOnFvebqC1eExot5KX8rzAHESey0CRxqtuyp4md90h5Ba4Xg0QKBgHlH\ncuFRJZBsxsXlyIKq5Xaq2MyIqg8FW9ALl1OQM3JgT04wmN5r4WOK0kuzLluOJUJm\nq5Bl7tWzZcgaOFGAH4FbTy+H7c4Sq05X7WYX7fNcrs+DZG7nAS2nmOVKc+ik/U2J\nD9nfyUpoZdUee8CX+jkJiUs4JWpBsiao62zFByyRAoGBAMr5DmCHXRAWgtz00RdF\nYS9RkjS2q26JbQnZ2Zm6qlq0DB6Gzx/ymiV7sljC3VAL2Ik6a2jfdbmbWzhXfSAk\ndIMc1Z4z1lvYWB6kGf2Qi7HqbvO9T6FSMpij3YVZM4vZoZii04+cUtD5xGdcc5Wl\ntEn+LP3IAREnUNfCYcUrJRdm\n-----END PRIVATE KEY-----\n",
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqEiMLrzLO1oOY1b1Fz8i\nWSZgkiBidg7sP/PzGfUM9+CmmrtnSdP6rNOxbf+Stno+ZkdXlpVhCqOIwDM6iiVZ\nv/0Cs4XHGcxMi4LDkpkDN6tQtMQkYd2k55Z9schGTog4MbtSD+7GWoeIVOAF7Wfe\n7mrN84mCt5hKBzNBLdJq8VucqF2fPxfFvxuVzNWvWiBihOGFvILyV1Engyvg3Yjg\nFzP3FRBJqgNWidmXhaa0j6J8DVG2drjcSbdA+Tf7RpNYRrhNPJJFwvnhzM4n0a0+\ntoR8gte9lmnCVNlOfezXW3dSkw703Q98tr9EnJ2B04xr1kEtXHWCyIPAmMFhRhTP\nRQIDAQAB\n-----END PUBLIC KEY-----\n",
+  "params": {
+    "domain": "acme.example",
+    "groups": [
+      "spf",
+      "dkim",
+      "dmarc"
+    ],
+    "variables": {
+      "spfinclude": "_spf.mail.example",
+      "dkimhost": "mi1._domainkey",
+      "dkimvalue": "v=DKIM1; k=rsa; p=AB+/cd==",
+      "dmarc": "v=DMARC1; p=none; rua=mailto:d@acme.example; adkim=r; aspf=r",
+      "odd": "a!b'c(d)e*f~g h"
+    },
+    "redirectUri": "http://localhost:5180/dns/connect-return",
+    "state": "st_-AbC0123456789xyz"
+  },
+  "query": "domain=acme.example&spfinclude=_spf.mail.example&dkimhost=mi1._domainkey&dkimvalue=v%3DDKIM1%3B%20k%3Drsa%3B%20p%3DAB%2B%2Fcd%3D%3D&dmarc=v%3DDMARC1%3B%20p%3Dnone%3B%20rua%3Dmailto%3Ad%40acme.example%3B%20adkim%3Dr%3B%20aspf%3Dr&odd=a!b'c(d)e*f~g%20h&groupId=spf%2Cdkim%2Cdmarc&redirect_uri=http%3A%2F%2Flocalhost%3A5180%2Fdns%2Fconnect-return&state=st_-AbC0123456789xyz",
+  "signature": "GVGMsn9JyQ1vPO8r1GVtwV2mSdkn9V/nXhOlTQ0sqsa5iJmsAbgYozBEd9HCVe+8KOQhXu8+Ei+olNpRnRubC2stWOwPvEc0mz8NOuA0AjN7ODm7AS6oweNOoqQdbrGrR6VU/Yg3PgW9h92ohAcAtR1oMHJ48AX8h7t4dMPPGiloAxZyiCsESk4mPCZpqOyrWKTv75+a/iWH2XHLIEgiVQR1lo8wtruBGpelsef4nLIuYMwzq4GQZ+MoG+BE5tw+Kzqgz/G90AFEq1lbeyLKPG9NNd5+Ebkf0H0Re4yHM7END0U2105OKWJE7LrtV9bQZLPXt9X8yu+cE7eRBs3whQ==",
+  "url": "https://connect.dnsprovider.example/v2/domainTemplates/providers/mailinfra.example/services/mailbox-auth/apply?domain=acme.example&spfinclude=_spf.mail.example&dkimhost=mi1._domainkey&dkimvalue=v%3DDKIM1%3B%20k%3Drsa%3B%20p%3DAB%2B%2Fcd%3D%3D&dmarc=v%3DDMARC1%3B%20p%3Dnone%3B%20rua%3Dmailto%3Ad%40acme.example%3B%20adkim%3Dr%3B%20aspf%3Dr&odd=a!b'c(d)e*f~g%20h&groupId=spf%2Cdkim%2Cdmarc&redirect_uri=http%3A%2F%2Flocalhost%3A5180%2Fdns%2Fconnect-return&state=st_-AbC0123456789xyz&sig=GVGMsn9JyQ1vPO8r1GVtwV2mSdkn9V%2FnXhOlTQ0sqsa5iJmsAbgYozBEd9HCVe%2B8KOQhXu8%2BEi%2BolNpRnRubC2stWOwPvEc0mz8NOuA0AjN7ODm7AS6oweNOoqQdbrGrR6VU%2FYg3PgW9h92ohAcAtR1oMHJ48AX8h7t4dMPPGiloAxZyiCsESk4mPCZpqOyrWKTv75%2Ba%2FiWH2XHLIEgiVQR1lo8wtruBGpelsef4nLIuYMwzq4GQZ%2BMoG%2BBE5tw%2BKzqgz%2FG90AFEq1lbeyLKPG9NNd5%2BEbkf0H0Re4yHM7END0U2105OKWJE7LrtV9bQZLPXt9X8yu%2BcE7eRBs3whQ%3D%3D&key=_dck1",
+  "publicKeyRecords": [
+    "p=1,a=RS256,d=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqEiMLrzLO1oOY1b1Fz8iWSZgkiBidg7sP/PzGfUM9+CmmrtnSdP6rNOxbf+Stno+ZkdXlpVhCqOIwDM6iiVZv/0Cs4XHGcxMi4LDkpkDN6tQtMQkYd2k55Z9schGTog4MbtSD+7GWoeIVOAF7Wfe7mrN84mC",
+    "p=2,a=RS256,d=t5hKBzNBLdJq8VucqF2fPxfFvxuVzNWvWiBihOGFvILyV1Engyvg3YjgFzP3FRBJqgNWidmXhaa0j6J8DVG2drjcSbdA+Tf7RpNYRrhNPJJFwvnhzM4n0a0+toR8gte9lmnCVNlOfezXW3dSkw703Q98tr9EnJ2B04xr1kEtXHWCyIPAmMFhRhTPRQIDAQAB"
+  ]
+}

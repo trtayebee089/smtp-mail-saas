@@ -131,4 +131,20 @@ class ProviderController extends Controller
     {
         return Providers::health($this->actor($request), $this->uuid($id));
     }
+
+    /** Read-only import of the mail server's own inventory (owner only). dryRun = the plan, nothing written. */
+    public function sync(Request $request, string $id): array
+    {
+        $id = $this->uuid($id);
+        $bool = function (string $attr, mixed $v, Closure $fail) {
+            if (! is_bool($v)) {
+                $fail('Expected true or false');
+            }
+        };
+        $b = $this->body($request, ['verify' => ['sometimes', $bool], 'dryRun' => ['sometimes', $bool], 'includeNotActive' => ['sometimes', $bool]]);
+
+        return Providers::syncFromProvider($this->actor($request), $id, [
+            'verify' => $b['verify'] ?? false, 'dryRun' => $b['dryRun'] ?? false, 'includeNotActive' => $b['includeNotActive'] ?? false,
+        ]);
+    }
 }

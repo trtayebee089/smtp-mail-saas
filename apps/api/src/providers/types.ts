@@ -52,6 +52,8 @@ export type CreateMailboxRequest = {
   password: string;
   /** Own mail server only: the Postfix transports (sending IPs) of the domain's fixed pool. Empty/absent = leave as is. */
   domainTransports?: string[] | null;
+  /** Own mail server only: the daily sending limit the server enforces at submission. Absent = leave as is. */
+  dailyLimit?: number | null;
 };
 
 export type ProviderCapabilities = {
@@ -82,6 +84,8 @@ export interface ProviderAdapter {
   setDomainTransports?(domain: string, transports: string[]): Promise<void>;
   /** Own mail server only: hold (or release) the mail of every mailbox that leaves through this transport. */
   setTransportPaused?(transport: string, paused: boolean): Promise<void>;
+  /** Own mail server only: the daily sending limit the server enforces for this mailbox at submission. */
+  setMailboxDailyLimit?(email: string, limit: number | null): Promise<void>;
   close?(): Promise<void>;
 }
 

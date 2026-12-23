@@ -83,13 +83,20 @@ async function drain(max = 200) {
   return outcomes;
 }
 
+// The sending routes (and /u/:token) are only registered in full mode. A developer's repo-root .env may say
+// PRODUCT_MODE=mailboxes, so this file builds its app in full mode explicitly (as productMode.test.ts does).
+const originalMode = config.PRODUCT_MODE;
 beforeAll(async () => {
   await startServer();
   _setSendOverrides({ allowInvalidCerts: true });
   const r = new Redis('redis://127.0.0.1:63799/15'); await r.flushdb(); await r.quit();
+  (config as any).PRODUCT_MODE = 'full';
   app = await buildApp({ logger: false });
 });
-afterAll(async () => { await app.close(); await new Promise<void>((r) => server.close(() => r())); await closeQueues(); await closePool(); });
+afterAll(async () => {
+  (config as any).PRODUCT_MODE = originalMode;
+  await app.close(); await new Promise<void>((r) => server.close(() => r())); await closeQueues(); await closePool();
+});
 beforeEach(async () => {
   orgId = await resetDb();
   received.length = 0; rcptCalls = 0;

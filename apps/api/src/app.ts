@@ -69,14 +69,16 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   if (full) await registerGoLiveRoutes(app);
   await registerConnectRoutes(app);
 
-  // Serve the built admin panel (apps/web/dist) in production.
-  const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+  // Serve the built panel (apps/web-nuxt, `npm run build`) in production. It is a static single-page app.
+  const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web-nuxt/.output/public');
   if (fs.existsSync(webDist)) {
-    await app.register(fastifyStatic, { root: webDist, wildcard: false, setHeaders: (res, file) => {
-      if (/\/assets\//.test(file.replace(/\\/g, '/'))) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    } });
+    await app.register(fastifyStatic, { root: webDist, wildcard: false });
+    // Built assets have a content hash in their name, so they can be cached for good; the HTML shell cannot.
+    app.addHook('onSend', async (req, reply) => {
+      if (req.url.startsWith('/_nuxt/') && reply.statusCode === 200) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    });
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/') || req.url.startsWith('/health') || req.url.startsWith('/u/')) return reply.code(404).send({ error: 'not_found', message: 'Route not found' });
+      if (req.url.startsWith('/api/') || req.url.startsWith('/health') || req.url.startsWith('/u/') || req.url.startsWith('/_nuxt/')) return reply.code(404).send({ error: 'not_found', message: 'Route not found' });
       reply.header('Cache-Control', 'no-cache');
       return reply.sendFile('index.html');
     });

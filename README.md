@@ -4,7 +4,7 @@ An internal control panel for provisioning, verifying and monitoring our sending
 
 ```
 apps/api   Fastify + TypeScript API, Postgres (SQL migrations), BullMQ/Redis workers
-apps/web   Vite + React admin panel, GSAP animations, lazy-loaded pages (~95 KB gzip first load)
+apps/web-nuxt   Nuxt 4 panel (static single-page build), GSAP animations
 docs/      plan, status, mail-server schema for the self-hosted provider
 ```
 
@@ -36,9 +36,9 @@ npm run admin:create -w apps/api -- --email you@company.com --name "Your Name"
 Then run each of these in its own terminal:
 
 ```powershell
-npm run dev:api        # http://localhost:4100 (API, plus the built panel if apps/web/dist exists)
+npm run dev:api        # http://localhost:4100 (API, plus the built panel after `npm run build`)
 npm run dev:worker     # provisioning, SMTP-test and DNS workers (run 1..N for horizontal scale)
-npm run dev:web        # http://localhost:5180 (panel with hot reload, proxies /api)
+npm run dev:web-nuxt   # http://localhost:5181 (panel with hot reload, proxies /api)
 ```
 
 Run the tests with `npm test`. They use the `mailinfra_test` database and Redis DB 15, and never touch dev data.

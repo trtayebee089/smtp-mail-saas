@@ -1,0 +1,14 @@
+# MySQL form of pgsql-aliases.cf.
+# Aliases: an explicit mail_aliases row wins; otherwise postmaster@ and abuse@ of an active domain go to the
+# platform's POSTMASTER_ADDRESS, unless a real mailbox with that address exists.
+hosts = ${DB_HOST}:${DB_PORT}
+user = ${DB_USER}
+password = ${DB_PASSWORD}
+dbname = ${DB_NAME}
+query = SELECT destination FROM (
+    SELECT 1 AS o, destination FROM mail_aliases WHERE source = '%s' AND active
+    UNION ALL
+    SELECT 2, '${POSTMASTER_ADDRESS}' FROM DUAL WHERE '%u' IN ('postmaster', 'abuse')
+      AND EXISTS (SELECT 1 FROM mail_domains WHERE domain = '%d' AND active)
+      AND NOT EXISTS (SELECT 1 FROM mail_users WHERE email = '%s' AND active)
+  ) a ORDER BY o LIMIT 1

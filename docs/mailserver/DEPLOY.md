@@ -1,6 +1,6 @@
 # Deploying our own mail server
 
-The image in [infra/mailserver](../../infra/mailserver) is Postfix + Dovecot + OpenDKIM, configured entirely from environment variables. It is the target of the panel's `dovecot_sql` provider. Mailboxes are rows in a Postgres database ([mailserver-schema.sql](mailserver-schema.sql)) that the panel writes and the mail server reads.
+The image in [infra/mailserver](../../infra/mailserver) is Postfix + Dovecot + OpenDKIM, configured entirely from environment variables. It is the target of the panel's `dovecot_sql` provider. Mailboxes are rows in a small database that the panel writes and the mail server reads: PostgreSQL ([mailserver-schema.sql](mailserver-schema.sql), the default) or MySQL ([mailserver-schema.mysql.sql](mailserver-schema.mysql.sql)), chosen with `MAILDB_DRIVER` (see *Database engine* below).
 
 The same image runs locally under the `mta` compose profile and is tested end to end there (see [M5_STATUS.md](../M5_STATUS.md)). This page covers what changes in production.
 
@@ -15,7 +15,8 @@ The same image runs locally under the `mta` compose profile and is tested end to
 - Outbound mail from authenticated users is DKIM-signed with the keys exported from the panel's vault.
 - If OpenDKIM is unreachable, mail is **deferred (4xx), never sent unsigned** (`MILTER_DEFAULT_ACTION=tempfail`).
 - Received headers are left intact; nothing hides the sending infrastructure.
-- Per-mailbox and per-domain sending quotas are enforced by the panel. Postfix adds connection rate limits and an AUTH rate limit against password guessing.
+- **Each mailbox's daily sending limit is enforced by the mail server itself** at submission (see *Daily sending limit per mailbox* below), so it also holds for outside tools such as Instantly and Smartlead that submit directly. The per-domain limit is still enforced only by the panel's own sending engine.
+- Postfix adds connection rate limits and an AUTH rate limit against password guessing (20 AUTH commands a minute per client address).
 
 ## Quick start: one script on a fresh Ubuntu VPS
 
@@ -27,7 +28,7 @@ cp infra/mailserver/vps/env.example infra/mailserver/vps/.env    # MAIL_HOSTNAME
 sudo bash infra/mailserver/vps/setup.sh
 ```
 
-It installs Docker, the firewall (22, 25, 587, 993, 80), automatic security updates and certbot; checks the A record, reverse DNS of every IP and outbound port 25; gets the certificate with a renewal hook that restarts the mail server; starts the mailbox database (bound to 127.0.0.1 or a private address only) with generated passwords and least-privilege roles; and starts the mail server. It is safe to run again. It has been syntax-checked but **not yet run on a real VPS**.
+It installs Docker, the firewall (22, 25, 587, 993, 80), automatic security updates and certbot; checks the A record, reverse DNS of every IP and outbound port 25; gets the certificate with a renewal hook that restarts the mail server; starts the mailbox database (PostgreSQL, or MySQL when `.env` has `MAILDB_DRIVER=mysql`; bound to 127.0.0.1 or a private address only) with generated passwords and least-privilege roles; and starts the mail server. It is safe to run again. It has been syntax-checked but **not yet run on a real VPS**.
 
 ## Mandatory settings, and where they are
 
@@ -43,6 +44,52 @@ It installs Docker, the firewall (22, 25, 587, 993, 80), automatic security upda
 | Bounces: undeliverable mail returns after 2 days; postmaster gets resource/software errors | Built in (`main.cf`) |
 | Polite delivery: at most 10 parallel connections per destination, back-off on failures | Built in (`main.cf`) |
 | Inbound sender checks: unknown sender domains refused on port 25 | Built in (`main.cf`) |
+
+## Database engine: PostgreSQL or MySQL
+
+The container setting `MAILDB_DRIVER` is `pgsql` (the default, as before) or `mysql`. It picks the Postfix lookup maps (`pgsql-*.cf` or `mysql-*.cf`), the Dovecot SQL driver and the client the daily-limit check uses. Any other value stops the container at start with a clear message. `DB_PORT` defaults to 5432 or 3306 to match.
+
+| | PostgreSQL | MySQL 8.0.19+ / 8.4 |
+|---|---|---|
+| Schema | [mailserver-schema.sql](mailserver-schema.sql) | [mailserver-schema.mysql.sql](mailserver-schema.mysql.sql) |
+| Users and grants | [roles.sql](roles.sql) | [roles.mysql.sql](roles.mysql.sql) |
+| Panel's provider secret | `postgres://mailinfra_provisioner:…@host:5432/mailserver` | `mysql://mailinfra_provisioner:…@host:3306/mailserver` |
+| Which panel can write it | Fastify API and Laravel API | Laravel API only |
+
+Both hold the same tables and behave the same: same logins (`{BLF-CRYPT}` bcrypt hashes), same refusals, same fixed sending IP pool and pause, same daily limit. Two things differ:
+
+- **Pool member per mailbox.** Inside a domain's pool a mailbox's IP comes from a stable hash of its local part: `hashtext()` in PostgreSQL, `CRC32()` in MySQL. Each is stable for ever on its own engine, but the two can pick a different member. So if a mail database is ever copied from one engine to the other, some mailboxes of domains with **more than one** IP change to another IP of the same pool, once, at that moment. Domains with one IP are not affected. Plan such a move like an owner "Change IPs" step.
+- **Text comparison.** The MySQL tables use the `utf8mb4_bin` collation so that addresses compare exactly, as in PostgreSQL. The panel always writes lower-case addresses.
+
+The MySQL path is checked end to end on a dev machine by `node infra/mailserver/check-mysql.mjs` (a second container, compose profile `mta-mysql`, ports 22525/22587/22143/22993, its own scratch database `mailserver_dev_mysql`); the PostgreSQL path by `apps/api/test/mta.test.ts`.
+
+## Daily sending limit per mailbox
+
+Mailboxes are handed to outside sending tools, which submit through port 587 directly. The limit therefore sits in the mail server, not only in the panel.
+
+- `mail_users.daily_limit` holds the mailbox's limit (written by the panel's `dovecot_sql` adapter). `mail_send_counters` holds what the server accepted per mailbox and UTC day.
+- Postfix asks a small policy service (`daily-limit-policy`, a shell script in the image, run by Postfix `spawn` as the unprivileged user `policyd`) **once per message, at the end of DATA on the submission port**. At that point the authenticated mailbox and the number of accepted recipients are known and the message has arrived whole, so each message is counted exactly once and a message refused earlier (wrong sender, unknown recipient) is never counted.
+- **Recipients are counted**, not messages: a message to 3 recipients uses 3 of the day's allowance. The check and the increment are one SQL statement, so two messages arriving together cannot both take the last place.
+- Under the limit the message is accepted as before. Over it the answer is `450 4.7.1 Daily sending limit reached for this mailbox (N a day), try again tomorrow`: a temporary error, so the sending tool keeps the message and retries. A message that would go over the limit is refused whole and adds nothing to the count. The day changes at 00:00 UTC, like the panel's own counters.
+- **Nothing is moved**: mail over the limit is not sent from another mailbox or another IP.
+
+| `daily_limit` | Behaviour |
+|---|---|
+| a number | at most that many recipients per UTC day |
+| `0` | the mailbox may not send (`450 4.7.1 Sending is turned off for this mailbox`). The panel treats 0 the same way: nothing is sent. |
+| `NULL` | the panel has not written a limit: mail is **counted but not limited**. Rows created before this feature are in this state until the panel writes their limit. The panel's own column is never NULL. |
+
+Not limited and not counted:
+- a message whose only recipient is `postmaster@…` or `abuse@…` (a report to a role address always passes; in a message with several recipients every recipient counts);
+- bounces and other mail the server generates itself, and all inbound mail on port 25 (the check is on the submission port only).
+
+**If the check cannot be made, mail is deferred, not let through.** When the database cannot be reached the answer is `451 4.3.0 Sending limit check is temporarily unavailable`, and when the policy service itself cannot answer Postfix answers `451 4.3.5` (`smtpd_policy_service_default_action`). Sending tools retry both. This is deliberate: a database outage must not turn into unlimited sending.
+
+Things to know:
+- The count is taken when the message is accepted at submission. If a later step still refuses that message (for example OpenDKIM is down and the mail is deferred), it has already been counted. The error is on the safe side.
+- The mail server's database user (`mail_reader`) may insert and update `mail_send_counters` and nothing else; everything else stays read-only for it.
+- Old counter rows are never read again. Delete them when you like, as the database admin: `DELETE FROM mail_send_counters WHERE day < CURRENT_DATE - 90` (MySQL: `WHERE day < UTC_DATE() - INTERVAL 90 DAY`).
+- To see today's counts: `SELECT email, sent FROM mail_send_counters WHERE day = (now() AT TIME ZONE 'UTC')::date ORDER BY sent DESC` (MySQL: `WHERE day = UTC_DATE()`).
 
 ## Several sending IPs
 
@@ -66,12 +113,26 @@ What it deliberately does **not** do:
 
 Existing installations: rerun `docs/mailserver/mailserver-schema.sql` and the grants in `roles.sql` on the mail-server database (both are safe to run again; the grants now include `mail_transport_state`), then set `POSTMASTER_ADDRESS` and restart the container. It refuses to start without it.
 
+### Upgrading an existing installation to the daily sending limit
+
+Do these in this order. The new image asks the limit check for every submitted message, so the table and the grant must exist **before** the new container starts; otherwise every submission is deferred with `451` until they do (nothing is lost, but nothing is accepted either).
+
+1. Rerun `docs/mailserver/mailserver-schema.sql` as the database admin. It is safe to run again; it adds `mail_users.daily_limit` and the table `mail_send_counters`.
+2. Run the new grants (the `CREATE ROLE` lines of `roles.sql` fail harmlessly when the roles exist; or run only these):
+   ```sql
+   GRANT SELECT ON mail_send_counters TO mail_reader, mailinfra_provisioner;
+   GRANT INSERT, UPDATE ON mail_send_counters TO mail_reader;
+   ```
+   `setup.sh` does steps 1 and 2 when run again.
+3. Rebuild and restart the mail server container.
+4. Existing mailboxes have `daily_limit` NULL (counted, not limited) until the panel writes their limits.
+
 ## 1. Before you start (blockers from the audit, §4A)
 
 - **A host where outbound port 25 is open.** Most clouds block it by default. Hetzner, OVH and similar unblock it on request; AWS needs a removal request.
 - **Static IPv4 with PTR control.** One or two IPs are enough for the pilot; a /24 is only needed at scale.
 - **A hostname** such as `mail1.example.com`: an A record pointing to the IP, and a PTR record from the IP back to that name (forward-confirmed reverse DNS).
-- **A Postgres database** for the mail-server schema, reachable from the mail server and from the panel over a private network (WireGuard, VPC or an SSH tunnel). **Never expose it publicly.**
+- **A PostgreSQL or MySQL database** for the mail-server schema, reachable from the mail server and from the panel over a private network (WireGuard, VPC or an SSH tunnel). **Never expose it publicly.**
 
 ## 2. Database
 
@@ -82,8 +143,17 @@ CREATE DATABASE mailserver;
 \i docs/mailserver/roles.sql      -- after replacing the passwords
 ```
 
-- The mail server connects as `mail_reader`, which has read-only access.
-- The panel's provider secret is the `mailinfra_provisioner` URL, which can select, insert and update. It cannot delete.
+MySQL instead (`MAILDB_DRIVER=mysql` on the mail server):
+
+```sql
+CREATE DATABASE mailserver;
+USE mailserver;
+SOURCE docs/mailserver/mailserver-schema.mysql.sql;
+SOURCE docs/mailserver/roles.mysql.sql;      -- after replacing the passwords
+```
+
+- The mail server connects as `mail_reader`. It can only read, except for its own send counters (`mail_send_counters`: insert and update).
+- The panel's provider secret is the `mailinfra_provisioner` URL (`postgres://…` or `mysql://…`), which can select, insert and update. It cannot delete, and it can only read the send counters.
 
 ## 3. TLS certificate
 
@@ -103,6 +173,7 @@ services:
     hostname: mail1.example.com
     environment:
       MAIL_HOSTNAME: mail1.example.com       # must equal the PTR of the sending IP
+      MAILDB_DRIVER: pgsql                   # or mysql (see Database engine)
       DB_HOST: 10.0.0.5                      # private address of the mail-server database
       DB_NAME: mailserver
       DB_USER: mail_reader
@@ -172,5 +243,6 @@ The check opens connections and walks the SMTP dialogue only up to `RCPT TO`. It
 
 - **Dovecot slows logins after failed passwords.** The delay applies per client IP and reaches about 15 seconds. The panel's sending engine connects from one IP, so a single mailbox with a wrong stored password slows logins for all of them. The sending engine's auth timeout must stay above about 20 seconds, and the cause should be fixed rather than retried.
 - **Inbound spam filtering is not included.** These mailboxes mostly receive replies and bounces. If they become reachable by the public, add rspamd before relying on them.
+- **The AUTH rate limit is per client address** (20 a minute). A sending tool that opens a new connection per message from one address can reach it; it gets `450 4.7.1 too many AUTH commands` and retries. Running `mta.test.ts` twice within a minute fails for the same reason.
 - **No IP rotation.** Each domain sends from the one IP it is bound to (see *Several sending IPs*). Moving domains between IPs is a manual, audited owner action, never a way around blocklists or limits.
 - **Logs** go to the container's stdout (`docker logs mailserver`): Postfix delivery status, OpenDKIM signing and Dovecot logins.

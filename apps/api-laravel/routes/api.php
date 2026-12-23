@@ -65,3 +65,8 @@ Route::middleware('role:owner')->group(function () {
     Route::delete('/api/providers/{id}', [ProviderController::class, 'destroy']);
     Route::put('/api/providers/{id}/secret', [ProviderController::class, 'secret']);
 });
+
+// One file per ported module (routes/modules/*.php), so modules can be added without touching this file.
+foreach (glob(__DIR__.'/modules/*.php') ?: [] as $moduleRoutes) {
+    require $moduleRoutes;
+}

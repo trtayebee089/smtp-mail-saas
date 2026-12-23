@@ -46,9 +46,26 @@ CREATE TABLE IF NOT EXISTS mail_aliases (
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 
+-- ---- Daily sending limit per mailbox, enforced by the mail server at submission (infra/mailserver/daily-limit-policy). ----
+-- The control panel writes the mailbox's daily limit here. NULL = the panel has not set one: the server counts the
+-- mail but does not limit it (this is how rows created before this column behave). 0 = the mailbox may not send.
+ALTER TABLE mail_users ADD COLUMN IF NOT EXISTS daily_limit int
+  CHECK (daily_limit IS NULL OR daily_limit >= 0);
+
+-- Recipients accepted from each mailbox per UTC day. Written only by the mail server's policy service
+-- (one row per mailbox and day; yesterday's row is simply no longer read). Old rows can be deleted at any time.
+CREATE TABLE IF NOT EXISTS mail_send_counters (
+  email       text NOT NULL,
+  day         date NOT NULL,
+  sent        int  NOT NULL DEFAULT 0 CHECK (sent >= 0),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (email, day)
+);
+
 -- Least-privilege role for the control panel:
 -- CREATE ROLE mailinfra_provisioner LOGIN PASSWORD '...';
 -- GRANT SELECT, INSERT, UPDATE ON mail_domains, mail_users, mail_aliases, mail_transport_state TO mailinfra_provisioner;
+-- Both roles with their exact grants are in roles.sql. The MySQL form of this schema is mailserver-schema.mysql.sql.
 
 -- ---- Dovecot (dovecot-sql.conf.ext) ----
 -- driver = pgsql

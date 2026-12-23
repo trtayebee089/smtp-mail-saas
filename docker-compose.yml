@@ -72,6 +72,40 @@ services:
       greenmail:
         condition: service_started
 
+  # The same mail server image reading its mailboxes from MySQL (MAILDB_DRIVER=mysql) instead of PostgreSQL.
+  # A second, separate dev instance with its own ports, database and mail volume; the one above is not touched.
+  # It needs the MySQL service of the "laravel" profile running and the scratch database prepared first:
+  #   node infra/mailserver/check-mysql.mjs    (creates mailserver_dev_mysql and its two least-privilege users,
+  #                                             starts this service and runs the end-to-end checks)
+  # It connects as mail_reader (docs/mailserver/roles.mysql.sql), so the schema is loaded by that script, not here.
+  mailserver-mysql:
+    profiles: ["mta-mysql"]
+    build:
+      context: .
+      dockerfile: infra/mailserver/Dockerfile
+    hostname: mx.mailinfra.test
+    environment:
+      MAIL_HOSTNAME: mx.mailinfra.test
+      MAILDB_DRIVER: mysql
+      DB_HOST: mysql
+      DB_NAME: mailserver_dev_mysql
+      DB_USER: mail_reader
+      DB_PASSWORD: mail_reader_dev
+      ALLOW_SELF_SIGNED: "true"
+      RELAYHOST: "[greenmail]:3025"
+      POSTMASTER_ADDRESS: postmaster@platform.mailinfra.test
+      SENDING_IPS: "ip1:0.0.0.0:out1.mailinfra.test ip2:0.0.0.0:out2.mailinfra.test"
+    ports:
+      - "127.0.0.1:22525:25"
+      - "127.0.0.1:22587:587"
+      - "127.0.0.1:22143:143"
+      - "127.0.0.1:22993:993"
+    volumes:
+      - vmail_mysql:/var/vmail
+    depends_on:
+      greenmail:
+        condition: service_started
+
   # ---- Laravel + MySQL port (docs/MIGRATION_PLAN_LARAVEL_NUXT_MYSQL.md). Started only with the "laravel" profile:
   #      docker compose -p mailinfra --profile laravel up -d --build
   mysql:
@@ -105,10 +139,13 @@ services:
     command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=4200", "--no-reload"]
     # Repo-root .env supplies the mail-infra settings (vault keys, PRODUCT_MODE, ...); these override the rest.
     env_file: .env
-    environment:
+    environment: &laravel-env
       DB_HOST: mysql
       REDIS_URL: redis://redis:6379
       PHP_CLI_SERVER_WORKERS: "4"
+      # Background work goes through Laravel's database queue; the two services below run it.
+      QUEUE_CONNECTION: database
+      CACHE_STORE: database
     ports:
       - "127.0.0.1:4200:4200"
     volumes:
@@ -121,8 +158,40 @@ services:
       redis:
         condition: service_started
 
+  # Runs the queued jobs (mailbox creation, mailbox tests, DNS checks, tool pushes and, in full mode, sending).
+  # This replaces the Fastify stack's BullMQ worker (npm run dev:worker).
+  worker-laravel:
+    profiles: ["laravel"]
+    image: mailinfra/php83-dev
+    working_dir: /app
+    command: ["php", "artisan", "queue:work", "--queue=provisioning,mailbox-tests,send,bounce-poll,default", "--tries=1", "--sleep=1", "--max-time=3600"]
+    restart: unless-stopped
+    env_file: .env
+    environment: *laravel-env
+    volumes:
+      - ./apps/api-laravel:/app
+    depends_on:
+      api-laravel:
+        condition: service_started
+
+  # Runs the schedules in apps/api-laravel/routes/schedules (sweeps and recovery).
+  scheduler-laravel:
+    profiles: ["laravel"]
+    image: mailinfra/php83-dev
+    working_dir: /app
+    command: ["php", "artisan", "schedule:work"]
+    restart: unless-stopped
+    env_file: .env
+    environment: *laravel-env
+    volumes:
+      - ./apps/api-laravel:/app
+    depends_on:
+      api-laravel:
+        condition: service_started
+
 volumes:
   pgdata:
   redisdata:
   vmail:
+  vmail_mysql:
   mysqldata:

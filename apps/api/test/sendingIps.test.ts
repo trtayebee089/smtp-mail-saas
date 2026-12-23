@@ -1,12 +1,15 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { config } from '../src/config.js';
 import { closePool, getPool, one, q } from '../src/db/pool.js';
 import { overrideAdapterFactory } from '../src/providers/registry.js';
 import { closeQueues } from '../src/queue/queues.js';
 import { createDomain } from '../src/services/domains.js';
 import { createProvider } from '../src/services/providers.js';
 import { checkIpReputation, type Lookup } from '../src/services/reputation.js';
-import { addSendingIp, bindDomainSendingIps, listSendingIps, setDomainSendingIps, setSendingIpPaused, setSendingPoolSize, updateSendingIp } from '../src/services/sendingIps.js';
+import { addSendingIp, autoPauseListedIp, bindDomainSendingIps, listSendingIps, setDomainSendingIps, setSendingIpPaused, setSendingPoolSize, updateSendingIp } from '../src/services/sendingIps.js';
 import { actorFor, resetDb } from './helpers.js';
 
 afterAll(async () => { await closeQueues(); await closePool(); });
@@ -216,4 +219,107 @@ describe('pausing a sending IP', () => {
     expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip2.id]))!.paused_at).toBeTruthy();
     expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.11' LIMIT 1`))!.action_taken).toMatch(/could not be reached/);
   });
+});
+
+describe('alert when a sending IP is paused automatically', () => {
+  const lookupListing = (listedIp: string): Lookup => ({
+    a: async (name) => (name.startsWith('2.0.0.127.') || name.startsWith(listedIp.split('.').reverse().join('.') + '.') ? ['127.0.0.2'] : []),
+    reverse: async () => [],
+  });
+  const audits = async (action: string) => (await q(`SELECT metadata FROM audit_logs WHERE action=$1 ORDER BY id`, [action])).map((r) => r.metadata);
+  let server: http.Server | null = null;
+  const received: Array<{ path: string; type: string | undefined; body: any }> = [];
+  /** A webhook receiver on a secret path; `status` is what it answers, `hangMs` delays the answer. */
+  async function hook(status = 200, hangMs = 0) {
+    server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        received.push({ path: req.url ?? '', type: req.headers['content-type'], body: JSON.parse(raw) });
+        setTimeout(() => { res.statusCode = status; res.end('ok'); }, hangMs);
+      });
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}/services/T000/secret-path`;
+  }
+  beforeEach(() => { received.length = 0; });
+  afterEach(async () => {
+    config.ALERT_WEBHOOK_URL = '';
+    if (server) { server.closeAllConnections(); await new Promise<void>((r) => server!.close(() => r())); server = null; }
+  });
+
+  it('posts one alert for an automatic pause and never a second one for the same pause', async () => {
+    const { ip1 } = await setup();
+    config.ALERT_WEBHOOK_URL = await hook();
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    expect(received).toHaveLength(1);
+    expect(received[0].path).toBe('/services/T000/secret-path');
+    expect(received[0].type).toBe('application/json');
+    expect(Object.keys(received[0].body)).toEqual(['event', 'ip', 'provider', 'listedOn', 'pausedAt', 'text']);
+    expect(received[0].body).toMatchObject({
+      event: 'sending_ip.paused', ip: '203.0.113.10', provider: 'Own MTA',
+      listedOn: ['b.barracudacentral.org', 'bl.spamcop.net', 'psbl.surriel.com', 'zen.spamhaus.org'],
+      pausedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+      text: expect.stringMatching(/203\.0\.113\.10.*Own MTA.*paused automatically.*zen\.spamhaus\.org/),
+    });
+    expect(await audits('sending_ip.alert_sent')).toEqual([{ event: 'sending_ip.paused', ip: '203.0.113.10', channel: 'webhook' }]);
+    expect(await audits('sending_ip.alert_failed')).toEqual([]);
+    // Four lists at once: paused once, the other three find it already paused.
+    expect((await q(`SELECT 1 FROM reputation_events WHERE action_taken='already paused'`)).length).toBe(3);
+
+    // Checked again while listed, delisted, listed again: still the same pause, so no second alert.
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    await checkIpReputation(orgId, ip1.id, lookupListing('198.51.100.99'));
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    expect(await autoPauseListedIp(orgId, ip1.id, 'zen.spamhaus.org')).toBe('already paused');
+    expect(received).toHaveLength(1);
+    expect(await audits('sending_ip.alert_sent')).toHaveLength(1);
+  });
+
+  it('sends nothing without a URL, and nothing for a pause by hand', async () => {
+    const { owner, ip1, ip2 } = await setup();
+    const url = await hook();
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeTruthy();
+    config.ALERT_WEBHOOK_URL = url;
+    await setSendingIpPaused(owner, ip2.id, true, 'Host maintenance');
+    expect(received).toEqual([]);
+    expect(await audits('sending_ip.alert_sent')).toEqual([]);
+    expect(await audits('sending_ip.alert_failed')).toEqual([]);
+  });
+
+  it('a failed alert never stops the pause and is recorded without the address', async () => {
+    const { ip1, ip2 } = await setup();
+    config.ALERT_WEBHOOK_URL = await hook(500);
+    const r = await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    expect(r.transitions.length).toBeGreaterThan(0);
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeTruthy();
+    expect(await audits('sending_ip.alert_failed')).toEqual([{ event: 'sending_ip.paused', ip: '203.0.113.10', channel: 'webhook', error: 'HTTP 500' }]);
+    expect(await audits('sending_ip.alert_sent')).toEqual([]);
+
+    // Nothing listens there any more: still paused, still recorded.
+    server!.closeAllConnections(); await new Promise<void>((res) => server!.close(() => res())); server = null;
+    await checkIpReputation(orgId, ip2.id, lookupListing('203.0.113.11'));
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip2.id]))!.paused_at).toBeTruthy();
+    expect((await audits('sending_ip.alert_failed'))[1]).toMatchObject({ ip: '203.0.113.11', error: expect.stringMatching(/^request failed/) });
+    expect((await q(`SELECT 1 FROM audit_logs WHERE metadata::text LIKE '%secret-path%' OR metadata::text LIKE '%127.0.0.1%'`)).length).toBe(0);
+  });
+
+  it('gives up after 5 seconds and says so when the mail server could not be reached', async () => {
+    const { ip1 } = await setup();
+    restore?.();
+    restore = overrideAdapterFactory('dovecot_sql', () => ({
+      kind: 'dovecot_sql', capabilities: { createMailbox: true, lookupMailbox: true, listMailboxes: true, listDomains: true, asyncCreation: false, returnsPasswords: false },
+      createBlockedReason: () => null, healthCheck: async () => ({ ok: true, message: '' }), lookupMailbox: async () => null,
+      createMailbox: async (r) => ({ externalId: r.email, email: r.email, state: 'active' }), listMailboxes: async () => [], listDomains: async () => [],
+      setTransportPaused: async () => { throw new Error('mail-server DB unreachable'); },
+    }));
+    config.ALERT_WEBHOOK_URL = await hook(200, 7000);
+    const started = Date.now();
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
+    expect(Date.now() - started).toBeLessThan(6500);
+    expect(received[0].body.text).toMatch(/mail server could not be reached/);
+    expect(await audits('sending_ip.alert_failed')).toEqual([{ event: 'sending_ip.paused', ip: '203.0.113.10', channel: 'webhook', error: 'timeout' }]);
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeTruthy();
+  }, 15000);
 });

@@ -11,6 +11,10 @@ import type { AdapterContext, CreateMailboxRequest, ProviderAdapter, RemoteDomai
  * config: { usersTable?: "mail_users", domainsTable?: "mail_domains", passwordScheme?: "BLF-CRYPT", quotaMb?: number }
  * secret: the mail-server database URL, kept in the vault.
  *
+ * This adapter is PostgreSQL only (the Fastify API is the Postgres stack). The mail server itself can also read
+ * MySQL (MAILDB_DRIVER=mysql); the Laravel adapter writes either engine.
+ * The mailbox's daily sending limit (mail_users.daily_limit) is enforced by the mail server at submission.
+ *
  * Verify the hash format on the real server once with: doveadm pw -t '{BLF-CRYPT}$2y$...' -p '<password>'
  */
 
@@ -95,13 +99,22 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     return rows[0] ? this.toRemote(rows[0]) : null;
   }
 
-  async createMailbox(req: CreateMailboxRequest): Promise<RemoteMailbox> {
+  /** null/undefined = no limit given; otherwise a whole number from 0 (0 = the mailbox may not send). */
+  private checkDailyLimit(limit: number | null | undefined): number | null {
+    if (limit == null) return null;
+    if (!Number.isInteger(limit) || limit < 0) throw new ProviderError('The daily sending limit must be a whole number, 0 or more', true);
+    return limit;
+  }
+
+  async createMailbox(req: CreateMailboxRequest & { dailyLimit?: number | null }): Promise<RemoteMailbox> {
     const blocked = this.createBlockedReason();
     if (blocked) throw new NotSupportedError(blocked);
     const email = req.email.toLowerCase();
     const domain = email.split('@')[1];
     const hash = dovecotPasswordHash(req.password, this.ctx.provider.config?.passwordScheme ?? 'BLF-CRYPT');
     const quota = Number(this.ctx.provider.config?.quotaMb ?? 1024);
+    // The mailbox's daily sending limit, enforced by the mail server at submission. Absent = leave as is.
+    const limit = this.checkDailyLimit(req.dailyLimit);
     const pool = await this.pool();
     const client = await pool.connect();
     try {
@@ -113,12 +126,22 @@ export class DovecotSqlAdapter implements ProviderAdapter {
            transport = COALESCE(EXCLUDED.transport, ${this.domainsTable}.transport),
            transports = CASE WHEN cardinality(EXCLUDED.transports) > 0 THEN EXCLUDED.transports ELSE ${this.domainsTable}.transports END`,
         [domain, pool[0] ?? null, pool]);
-      // ON CONFLICT DO NOTHING: a retry never duplicates and never overwrites an existing user's password.
-      await client.query(
-        `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active) VALUES ($1,$2,$3,$4,true)
-         ON CONFLICT (email) DO NOTHING`,
-        [email, domain, hash, quota],
-      );
+      // ON CONFLICT: a retry never duplicates and never overwrites an existing user's password (only a given limit
+      // is refreshed). The daily_limit column is only named when a limit is given, so a mail database that has not
+      // had the schema upgrade yet keeps working until the panel starts sending limits.
+      if (limit === null) {
+        await client.query(
+          `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active) VALUES ($1,$2,$3,$4,true)
+           ON CONFLICT (email) DO NOTHING`,
+          [email, domain, hash, quota],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO ${this.usersTable} (email, domain, password_hash, quota_mb, active, daily_limit) VALUES ($1,$2,$3,$4,true,$5)
+           ON CONFLICT (email) DO UPDATE SET daily_limit = EXCLUDED.daily_limit`,
+          [email, domain, hash, quota, limit],
+        );
+      }
       const { rows } = await client.query(`SELECT email, active FROM ${this.usersTable} WHERE email=$1`, [email]);
       await client.query('COMMIT');
       return this.toRemote(rows[0]);
@@ -147,6 +170,22 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     this.checkTransports([transport]);
     await this.run(`INSERT INTO mail_transport_state (transport, paused, changed_at) VALUES ($1, $2, now())
                     ON CONFLICT (transport) DO UPDATE SET paused = EXCLUDED.paused, changed_at = now()`, [transport, paused]);
+  }
+
+  /**
+   * Set (or clear with null) the mailbox's daily sending limit that the mail server enforces at submission.
+   * 0 = the mailbox may not send; null = no limit set (the server counts the mail but does not limit it).
+   */
+  async setMailboxDailyLimit(email: string, limit: number | null) {
+    await this.run(`UPDATE ${this.usersTable} SET daily_limit=$2 WHERE email=$1`, [email.toLowerCase(), this.checkDailyLimit(limit)]);
+  }
+
+  /** What the mail server counted for this mailbox on the current UTC day, and the limit it enforces. */
+  async mailboxSendingToday(email: string): Promise<{ sentToday: number; dailyLimit: number | null } | null> {
+    const [r] = await this.run<{ daily_limit: number | null; sent: number | null }>(
+      `SELECT u.daily_limit, (SELECT c.sent FROM mail_send_counters c WHERE c.email = u.email AND c.day = (now() AT TIME ZONE 'UTC')::date) AS sent
+       FROM ${this.usersTable} u WHERE u.email = $1`, [email.toLowerCase()]);
+    return r ? { sentToday: r.sent ?? 0, dailyLimit: r.daily_limit } : null;
   }
 
   async listMailboxes() {

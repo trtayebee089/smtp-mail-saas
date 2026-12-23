@@ -5,6 +5,7 @@ import { isValidHostname } from '../lib/validation.js';
 import { config } from '../config.js';
 import { adapterFor } from '../providers/registry.js';
 import type { ProviderRow } from '../providers/types.js';
+import { sendingIpPausedAlert } from './alerts.js';
 import { audit, systemActor, type Actor } from './audit.js';
 
 /**
@@ -181,6 +182,16 @@ export async function setDomainSendingIps(actor: Actor, domainId: string, sendin
  * be reached; the returned `pushed` says whether the mail server already holds the mail.
  */
 export async function setSendingIpPaused(actor: Actor, id: string, paused: boolean, reason: string, opts: { bestEffort?: boolean } = {}) {
+  const r = await applyPaused(actor, id, paused, reason, opts);
+  return { ip: r.ip, paused: r.paused, pushed: r.pushed };
+}
+
+/**
+ * setSendingIpPaused plus `changed` (false when the IP already was in that state, also when another process got
+ * there first) and, for a pause, the stored time.
+ */
+async function applyPaused(actor: Actor, id: string, paused: boolean, reason: string, opts: { bestEffort?: boolean } = {}):
+  Promise<{ ip: string; paused: boolean; pushed: boolean; changed: boolean; pausedAt: Date | null }> {
   const ip = await one(`SELECT s.*, host(s.ip) AS addr FROM sending_ips s WHERE s.id=$1 AND s.org_id=$2`, [id, actor.orgId]);
   if (!ip) throw notFound('Sending IP');
   if (!ip.transport || !ip.provider_id) throw badRequest('This IP is not a named sending IP of a mail server');
@@ -189,7 +200,8 @@ export async function setSendingIpPaused(actor: Actor, id: string, paused: boole
     const listed = await q(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed'`, [actor.orgId, ip.addr]);
     if (listed.length) throw badRequest(`${ip.addr} is still listed on ${listed.map((l) => l.list).join(', ')}. Fix the cause and get it delisted before resuming.`);
   }
-  if (!!ip.paused_at === paused) return { ip: ip.addr, paused, pushed: true };
+  const same = { ip: ip.addr as string, paused, pushed: true, changed: false, pausedAt: null };
+  if (!!ip.paused_at === paused) return same;
   const provider = await one<ProviderRow>(`SELECT * FROM providers WHERE id=$1`, [ip.provider_id]);
   let pushed = true;
   try {
@@ -198,18 +210,30 @@ export async function setSendingIpPaused(actor: Actor, id: string, paused: boole
     if (!opts.bestEffort) throw e;
     pushed = false;
   }
-  await q(`UPDATE sending_ips SET paused_at=$2, paused_reason=$3 WHERE id=$1`, [id, paused ? new Date() : null, paused ? reason.trim() : null]);
+  const at = new Date();
+  // Conditional on the old state: of two processes pausing at once, one changes the row (and alerts).
+  const changed = await q(`UPDATE sending_ips SET paused_at=$2, paused_reason=$3 WHERE id=$1 AND (paused_at IS NOT NULL) <> $4 RETURNING id`,
+    [id, paused ? at : null, paused ? reason.trim() : null, paused]);
+  if (!changed.length) return same;
   await audit(actor, paused ? 'sending_ip.pause' : 'sending_ip.resume', { type: 'sending_ip', id }, { ip: ip.addr, reason: reason.trim() || undefined, pushed });
-  return { ip: ip.addr, paused, pushed };
+  return { ip: ip.addr, paused, pushed, changed: true, pausedAt: paused ? at : null };
 }
 
-/** Called by the blocklist check when an IP is newly listed. Returns what was done, for the reputation event. */
+/**
+ * Called by the blocklist check when an IP is newly listed. Returns what was done, for the reputation event.
+ * When it really pauses the IP (not when it was already paused) the owner is alerted once (ALERT_WEBHOOK_URL).
+ */
 export async function autoPauseListedIp(orgId: string, id: string, list: string): Promise<string> {
   if (!config.REPUTATION_AUTO_PAUSE) return 'alert only';
-  const ip = await one(`SELECT transport, provider_id, paused_at FROM sending_ips WHERE id=$1 AND org_id=$2`, [id, orgId]);
+  const ip = await one(`SELECT host(ip) AS addr, transport, provider_id, paused_at FROM sending_ips WHERE id=$1 AND org_id=$2`, [id, orgId]);
   if (!ip?.transport || !ip.provider_id) return 'alert only';
   if (ip.paused_at) return 'already paused';
-  const r = await setSendingIpPaused(systemActor(orgId), id, true, `Listed on ${list}: investigate and request delisting before resuming`, { bestEffort: true });
+  const r = await applyPaused(systemActor(orgId), id, true, `Listed on ${list}: investigate and request delisting before resuming`, { bestEffort: true });
+  if (!r.changed) return 'already paused';
+  const lists = (await q<{ list: string }>(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed' ORDER BY list`, [orgId, ip.addr])).map((l) => l.list);
+  if (!lists.includes(list)) { lists.push(list); lists.sort(); }
+  const provider = await one<{ name: string }>(`SELECT name FROM providers WHERE id=$1`, [ip.provider_id]);
+  await sendingIpPausedAlert(orgId, { id, ip: ip.addr, provider: provider?.name ?? null, listedOn: lists, pausedAt: r.pausedAt!.toISOString(), pushed: r.pushed });
   return r.pushed ? 'paused this IP (its mail waits in the queue)' : 'paused in the panel; the mail server could not be reached, pause it again from the panel';
 }
 
