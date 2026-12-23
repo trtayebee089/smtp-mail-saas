@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-23: IMAP sign-in test, daily volume views, mailbox forwarding (committed 2026-12-23, not pushed)
+### 2026-12-23: IMAP sign-in test, daily volume views, mailbox forwarding (`f0701f1`, pushed)
 
 - **Both APIs:** `POST /api/mailboxes/:id/test` gains an `imap` result; new `GET /api/mailboxes/:id/volume`, `GET /api/volume`, `PUT /api/mailboxes/:id/forwarding`, `POST /api/mailboxes/forwarding` (admin). New mailbox columns `forward_to`, `imap_status`, `last_imap_test_at`, `last_imap_error` (Fastify migration `012`, Laravel `2026_12_23_000010`; both applied to the dev databases).
 - **Adapter (`dovecot_sql`):** `mailboxSendingHistory`, `setMailboxForward`. Forwarding writes `mail_aliases` (`source = mailbox`, `destination = 'mailbox, target'`); turning it off sets `active = false`. An active alias written by hand is refused, never changed. No mail server config change.
@@ -141,7 +141,7 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
 - **Tests:** Node 191 pass, Laravel 293 pass (1 skipped on purpose), Nuxt typecheck and build clean. Checked in the browser on the Fastify side against the local mail server: IMAP test ok, forwarding on and off (alias row seen in the mail database), volume page. Not checked in the browser: the same screens on the Laravel API, the bulk forwarding dialog, a chart with non-zero days.
 - **Docs:** `docs/mailserver/DEPLOY.md` has a forwarding section (SPF note).
 
-### 2026-12-23: Laravel port finished, mail server limit and MySQL option, Nuxt panel complete, React panel removed (committed 2026-12-23, not pushed)
+### 2026-12-23: Laravel port finished, mail server limit and MySQL option, Nuxt panel complete, React panel removed (`2403756`, pushed)
 
 **Laravel (`apps/api-laravel`)**
 - All remaining modules ported, one route file each in `routes/modules/` (`core`, `dns`, `mailops`, `insights`, `sending`, `pilot`) and schedules in `routes/schedules/`. Full-mode routes answer 404 in Mailbox mode, decided at request time.
