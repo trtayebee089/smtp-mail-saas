@@ -132,6 +132,15 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-23: IMAP sign-in test, daily volume views, mailbox forwarding (committed 2026-12-23, not pushed)
+
+- **Both APIs:** `POST /api/mailboxes/:id/test` gains an `imap` result; new `GET /api/mailboxes/:id/volume`, `GET /api/volume`, `PUT /api/mailboxes/:id/forwarding`, `POST /api/mailboxes/forwarding` (admin). New mailbox columns `forward_to`, `imap_status`, `last_imap_test_at`, `last_imap_error` (Fastify migration `012`, Laravel `2026_12_23_000010`; both applied to the dev databases).
+- **Adapter (`dovecot_sql`):** `mailboxSendingHistory`, `setMailboxForward`. Forwarding writes `mail_aliases` (`source = mailbox`, `destination = 'mailbox, target'`); turning it off sets `active = false`. An active alias written by hand is refused, never changed. No mail server config change.
+- **Rules:** IMAP result is information only. Volume is real counts or "not available". Forwarding target may not be the mailbox itself or one of our mailboxes that already forwards. Not blocked: a mailbox that others forward to may itself get a forward (a two-step chain).
+- **Panel:** drawer shows the IMAP result, a 14-day "Sent per day" chart and a Forwarding block; Mailboxes table marks failed IMAP and has bulk "Set forwarding"; new page Sending volume in the menu.
+- **Tests:** Node 191 pass, Laravel 293 pass (1 skipped on purpose), Nuxt typecheck and build clean. Checked in the browser on the Fastify side against the local mail server: IMAP test ok, forwarding on and off (alias row seen in the mail database), volume page. Not checked in the browser: the same screens on the Laravel API, the bulk forwarding dialog, a chart with non-zero days.
+- **Docs:** `docs/mailserver/DEPLOY.md` has a forwarding section (SPF note).
+
 ### 2026-12-23: Laravel port finished, mail server limit and MySQL option, Nuxt panel complete, React panel removed (committed 2026-12-23, not pushed)
 
 **Laravel (`apps/api-laravel`)**

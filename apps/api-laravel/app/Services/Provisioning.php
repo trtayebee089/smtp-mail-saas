@@ -429,7 +429,8 @@ final class Provisioning
             self::logStep($jobId, 'smtp_config', true, "{$fresh->smtp_host}:{$fresh->smtp_port} {$fresh->smtp_security}");
 
             // 9. Connect + TLS + AUTH
-            $probe = Mailboxes::runAuthProbe($fresh, $vault->reveal($fresh->credential_id));
+            $password = $vault->reveal($fresh->credential_id);
+            $probe = Mailboxes::runAuthProbe($fresh, $password);
             Mailboxes::recordProbe($m->id, 'auth', $probe);
             $authOk = $probe['auth'] === 'ok';
             $now = now();
@@ -438,6 +439,18 @@ final class Provisioning
                 throw new StepFailure('smtp_auth', 'SMTP '.($probe['stageFailed'] ?? 'auth').' failed: '.($probe['error'] ?? 'unknown error'), false);
             }
             self::logStep($jobId, 'smtp_auth', true, "TLS {$probe['tls']}".($probe['tlsDetail'] ? " ({$probe['tlsDetail']})" : '').", AUTH ok in {$probe['durationMs']}ms");
+
+            // 9b. IMAP sign-in. Information only: it is stored on the mailbox and never decides whether the mailbox goes active.
+            try {
+                $imap = Mailboxes::imapCheck($fresh, $password);
+                if ($imap) {
+                    self::logStep($jobId, 'imap_auth', $imap['auth'] === 'ok', $imap['auth'] === 'ok'
+                        ? "IMAP sign-in ok in {$imap['durationMs']}ms"
+                        : 'IMAP '.($imap['stageFailed'] ?? 'auth').' failed: '.($imap['error'] ?? 'unknown error').' (does not block the mailbox)');
+                }
+            } catch (Throwable) {
+                // never fails the job
+            }
 
             // 10. DNS prerequisites (re-check if stale)
             $stale = ! $domain->dns_checked_at || Carbon::parse($domain->dns_checked_at, 'UTC')->diffInSeconds(now(), true) > 30 * 60;

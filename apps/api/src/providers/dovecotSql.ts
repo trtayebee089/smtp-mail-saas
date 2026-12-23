@@ -188,6 +188,63 @@ export class DovecotSqlAdapter implements ProviderAdapter {
     return r ? { sentToday: r.sent ?? 0, dailyLimit: r.daily_limit } : null;
   }
 
+  /**
+   * Recipients the mail server accepted from these mailboxes per UTC day, for the last `days` days including today.
+   * One query for all of them. Only days with a count have a row; the caller fills the rest with zero.
+   */
+  async mailboxSendingHistory(emails: string[], days: number): Promise<Array<{ email: string; day: string; sent: number }>> {
+    if (!Number.isInteger(days) || days < 1 || days > 366) throw new ProviderError('The number of days must be between 1 and 366', true);
+    const wanted = [...new Set(emails.map((e) => e.toLowerCase()))];
+    if (!wanted.length) return [];
+    return this.run<{ email: string; day: string; sent: number }>(
+      `SELECT lower(email) AS email, to_char(day, 'YYYY-MM-DD') AS day, sent FROM mail_send_counters
+       WHERE email = ANY($1::text[]) AND day > (now() AT TIME ZONE 'UTC')::date - $2::int AND day <= (now() AT TIME ZONE 'UTC')::date
+       ORDER BY email, day`, [wanted, days]);
+  }
+
+  /**
+   * Forward a copy of every incoming message of this mailbox to one other address (null = stop forwarding).
+   * The alias lists the mailbox itself first, so the mailbox always keeps its own copy.
+   * An active alias that somebody wrote by hand (one that does not deliver to the mailbox itself) is never touched.
+   * Stopping flips the row to inactive: the panel's database role has no DELETE.
+   */
+  async setMailboxForward(email: string, forwardTo: string | null) {
+    const source = email.toLowerCase();
+    const target = forwardTo === null ? null : forwardTo.trim().toLowerCase();
+    // The destination column is a comma-separated list, so the address must not be able to add entries to it.
+    if (target !== null && (target.length > 254 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(target))) {
+      throw new ProviderError('The forwarding address is not a valid email address', true);
+    }
+    if (target === source) throw new ProviderError('A mailbox cannot forward to itself', true);
+    const pool = await this.pool().catch((e) => { throw e instanceof ProviderError ? e : new ProviderError(`Mail-server DB error: ${(e as Error).message}`); });
+    let client: pg.PoolClient;
+    try { client = await pool.connect(); } catch (e) { throw new ProviderError(`Mail-server DB error: ${(e as Error).message}`); }
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<{ destination: string; active: boolean }>(
+        `SELECT destination, active FROM mail_aliases WHERE source = $1 FOR UPDATE`, [source]);
+      const cur = rows[0];
+      if (cur?.active && !cur.destination.toLowerCase().split(',').map((d) => d.trim()).includes(source)) {
+        throw new ProviderError('The mail server already has its own forwarding rule for this address. It was not changed.', true);
+      }
+      if (target === null) {
+        await client.query(`UPDATE mail_aliases SET active = false WHERE source = $1`, [source]);
+      } else {
+        await client.query(
+          `INSERT INTO mail_aliases (source, destination, active) VALUES ($1, $2, true)
+           ON CONFLICT (source) DO UPDATE SET destination = EXCLUDED.destination, active = true`, [source, `${source}, ${target}`]);
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (e instanceof ProviderError) throw e;
+      const code = (e as any).code as string | undefined;
+      throw new ProviderError(`Mail-server DB error: ${(e as Error).message}`, !!code && /^(42|22|23)/.test(code));
+    } finally {
+      client.release();
+    }
+  }
+
   async listMailboxes() {
     const rows = await this.run<{ email: string; active: boolean }>(`SELECT email, active FROM ${this.usersTable} ORDER BY email`);
     return rows.map((r) => this.toRemote(r));

@@ -22,6 +22,9 @@ final class DovecotSqlAdapter implements ProviderAdapter
 
     private const TRANSPORT = '/^[a-z][a-z0-9_-]{0,19}$/';
 
+    /** A plain address: no commas, spaces or quotes, because an alias destination is a comma-separated list. */
+    private const ADDRESS = '/^[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+$/';
+
     private ?PDO $pdo = null;
 
     /** 'pgsql' or 'mysql', known once the secret URL has been read. */
@@ -372,6 +375,71 @@ final class DovecotSqlAdapter implements ProviderAdapter
         }
 
         return ['sentToday' => (int) ($rows[0]['sent'] ?? 0), 'dailyLimit' => $rows[0]['daily_limit'] === null ? null : (int) $rows[0]['daily_limit']];
+    }
+
+    /**
+     * What the mail server counted per mailbox and UTC day (recipients accepted at submission) for the last
+     * $days days including today. Only days with a counter row come back; one query for all the addresses.
+     *
+     * @param  list<string>  $emails
+     * @return list<array{email: string, day: string, sent: int}>
+     */
+    public function mailboxSendingHistory(array $emails, int $days): array
+    {
+        $emails = array_values(array_unique(array_map(fn ($e) => strtolower((string) $e), $emails)));
+        if (! $emails) {
+            return [];
+        }
+        if ($days < 1 || $days > 366) {
+            throw new ProviderError('The number of days must be between 1 and 366', true);
+        }
+        $now = time();
+        $marks = implode(', ', array_fill(0, count($emails), '?'));
+        $rows = $this->run("SELECT email, day, sent FROM mail_send_counters WHERE day >= ? AND day <= ? AND lower(email) IN ($marks) ORDER BY email, day",
+            [gmdate('Y-m-d', $now - ($days - 1) * 86400), gmdate('Y-m-d', $now), ...$emails]);
+
+        return array_map(fn ($r) => ['email' => strtolower((string) $r['email']), 'day' => substr((string) $r['day'], 0, 10), 'sent' => (int) $r['sent']], $rows);
+    }
+
+    /**
+     * Forward a copy of every message that arrives for $email to $forwardTo (null = stop forwarding).
+     * The alias keeps the mailbox's own address as its first destination, so the mailbox always keeps its copy.
+     * An active alias for this address that does not deliver to the mailbox itself was written by hand: it is
+     * left alone and the change is refused. Clearing only switches the row off (the panel's role has no DELETE).
+     */
+    public function setMailboxForward(string $email, ?string $forwardTo): void
+    {
+        $email = strtolower(trim($email));
+        $forwardTo = $forwardTo === null ? null : strtolower(trim($forwardTo));
+        if ($forwardTo !== null && (strlen($forwardTo) > 254 || ! preg_match(self::ADDRESS, $forwardTo))) {
+            throw new ProviderError('The forwarding address is not a valid email address', true);
+        }
+        if ($forwardTo === $email) {
+            throw new ProviderError('A mailbox cannot forward to itself', true);
+        }
+        $pdo = $this->pdo();
+        try {
+            $pdo->beginTransaction();
+            $rows = $this->run('SELECT destination, active FROM mail_aliases WHERE source = ? FOR UPDATE', [$email]);
+            if ($rows && $rows[0]['active'] && ! in_array($email, array_map(fn ($d) => strtolower(trim($d)), explode(',', (string) $rows[0]['destination'])), true)) {
+                throw new ProviderError('The mail server already has its own forwarding rule for this address. It was not changed.', true);
+            }
+            if ($forwardTo === null) {
+                $this->run('UPDATE mail_aliases SET active = false WHERE source = ?', [$email]);
+            } elseif ($this->driver === 'mysql') {
+                $this->run('INSERT INTO mail_aliases (source, destination, active) VALUES (?, ?, true) AS new
+                    ON DUPLICATE KEY UPDATE destination = new.destination, active = true', [$email, "$email, $forwardTo"]);
+            } else {
+                $this->run('INSERT INTO mail_aliases (source, destination, active) VALUES (?, ?, true)
+                    ON CONFLICT (source) DO UPDATE SET destination = EXCLUDED.destination, active = true', [$email, "$email, $forwardTo"]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e instanceof ProviderError ? $e : self::dbError($e);
+        }
     }
 
     public function listMailboxes(): array

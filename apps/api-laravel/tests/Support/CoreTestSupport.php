@@ -16,6 +16,8 @@ trait CoreTestSupport
 
     protected FakeProber $prober;
 
+    protected FakeImapProber $imapProber;
+
     /** @var list<Closure> */
     private array $restores = [];
 
@@ -27,6 +29,8 @@ trait CoreTestSupport
         $this->orgId = DB::table('organizations')->value('id');
         $this->prober = new FakeProber;
         $this->app->instance('smtp.probe', $this->prober);     // no test opens an SMTP connection
+        $this->imapProber = new FakeImapProber;
+        $this->app->instance('imap.probe', $this->imapProber); // nor an IMAP connection
         FakeProvider::reset($this->prober);
     }
 

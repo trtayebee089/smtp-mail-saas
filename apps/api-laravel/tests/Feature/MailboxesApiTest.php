@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\ProvisionMailbox;
 use App\Jobs\TestMailbox;
+use App\Providers\Mail\Registry;
 use App\Support\Vault;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Tests\Support\CoreTestSupport;
+use Tests\Support\FakeMailServerAdapter;
 use Tests\TestCase;
 
 /** The /api/mailboxes routes: same paths, roles, JSON and rules as the Fastify routes. */
@@ -241,7 +243,8 @@ class MailboxesApiTest extends TestCase
         $this->actingAsRole('viewer')->postJson("/api/mailboxes/$id/test")->assertStatus(403);
         $op = $this->actingAsRole('operator');
         $res = $op->postJson("/api/mailboxes/$id/test")->assertOk()->assertJsonPath('auth', 'ok')->assertJsonPath('tls', 'starttls_ok')->assertJsonPath('messageAccepted', null);
-        $this->assertSame(['connected', 'tls', 'tlsDetail', 'auth', 'messageAccepted', 'smtpResponse', 'error', 'stageFailed', 'durationMs', 'greeting'], array_keys($res->json()));
+        $this->assertSame(['connected', 'tls', 'tlsDetail', 'auth', 'messageAccepted', 'smtpResponse', 'error', 'stageFailed', 'durationMs', 'greeting', 'imap'], array_keys($res->json()));
+        $res->assertJsonPath('imap', null);                                              // this mailbox has no IMAP host
         $call = $this->prober->calls[0];
         $this->assertSame(['smtp.reveal.example', 587, 'starttls', 'anna@reveal.example', self::SECRET], [$call['host'], $call['port'], $call['security'], $call['username'], $call['password']]);
         $this->assertArrayNotHasKey('send', array_filter($call, fn ($v) => $v !== null));
@@ -402,5 +405,249 @@ class MailboxesApiTest extends TestCase
                 'Only 0 mailbox slots left across all domains. Add domains before the next batch.',
                 'Backlog of 1 jobs with no completions in the last hour. Check that the worker is running.',
             ]);
+    }
+
+    // ---------------- IMAP sign-in test ----------------
+
+    public function test_the_test_also_checks_the_imap_sign_in_and_never_changes_the_sending_state(): void
+    {
+        $id = $this->mailbox();
+        DB::table('mailboxes')->where('id', $id)->update(['imap_host' => 'imap.reveal.example', 'imap_port' => 993]);
+        $this->imapProber->users['anna@reveal.example'] = self::SECRET;
+        $op = $this->actingAsRole('operator');
+
+        $res = $op->postJson("/api/mailboxes/$id/test")->assertOk()->assertJsonPath('auth', 'ok');
+        $this->assertSame(['connected', 'tls', 'auth', 'stageFailed', 'error', 'durationMs'], array_keys($res->json('imap')));
+        $res->assertJsonPath('imap.connected', true)->assertJsonPath('imap.tls', 'implicit')->assertJsonPath('imap.auth', 'ok')->assertJsonPath('imap.stageFailed', null)->assertJsonPath('imap.error', null);
+        $call = $this->imapProber->calls[0];
+        $this->assertSame(['imap.reveal.example', 993, 'anna@reveal.example', self::SECRET, false], [$call['host'], $call['port'], $call['username'], $call['password'], $call['requireTls']]);
+        $row = DB::table('mailboxes')->where('id', $id)->first();
+        $this->assertSame(['ok', null], [$row->imap_status, $row->last_imap_error]);
+        $this->assertNotNull($row->last_imap_test_at);
+
+        // IMAP fails, SMTP is fine: the mailbox stays active and may send; only the IMAP fields say so.
+        $this->imapProber->users['anna@reveal.example'] = 'changed';
+        $op->postJson("/api/mailboxes/$id/test")->assertOk()->assertJsonPath('auth', 'ok')->assertJsonPath('imap.auth', 'failed')->assertJsonPath('imap.stageFailed', 'auth');
+        $row = DB::table('mailboxes')->where('id', $id)->first();
+        $this->assertSame(['failed', 'ok', 'active', 'enabled', null], [$row->imap_status, $row->auth_status, $row->status, $row->sending_status, $row->last_error]);
+        $this->assertStringContainsString('Sign-in failed', $row->last_imap_error);
+        $show = $op->getJson("/api/mailboxes/$id")->assertOk()->assertJsonPath('imap_status', 'failed')->assertJsonPath('forward_to', null);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT[\d:.]+Z$/', $show->json('last_imap_test_at'));
+        $this->assertStringContainsString('Sign-in failed', $show->json('last_imap_error'));
+        $this->assertStringNotContainsString(self::SECRET, $show->getContent());
+
+        // The check itself breaks: the SMTP test still answers.
+        $this->imapProber->explode = true;
+        $op->postJson("/api/mailboxes/$id/test")->assertOk()->assertJsonPath('auth', 'ok')->assertJsonPath('imap.auth', 'not_attempted')->assertJsonPath('imap.stageFailed', 'connect');
+        $this->assertSame('IMAP client blew up', DB::table('mailboxes')->where('id', $id)->value('last_imap_error'));
+        $this->assertSame('failed', DB::table('mailboxes')->where('id', $id)->value('imap_status'));
+        $this->imapProber->explode = false;
+
+        // No IMAP host: nothing is attempted and nothing is claimed.
+        $before = DB::table('mailboxes')->where('id', $id)->value('last_imap_test_at');
+        DB::table('mailboxes')->where('id', $id)->update(['imap_host' => null]);
+        $calls = count($this->imapProber->calls);
+        $op->postJson("/api/mailboxes/$id/test")->assertOk()->assertJsonPath('imap', null);
+        $this->assertCount($calls, $this->imapProber->calls);
+        $row = DB::table('mailboxes')->where('id', $id)->first();
+        $this->assertSame(['unknown', null, $before], [$row->imap_status, $row->last_imap_error, $row->last_imap_test_at]);
+    }
+
+    public function test_a_queued_test_stores_the_imap_result_too(): void
+    {
+        $a = $this->mailbox('anna');
+        DB::table('mailboxes')->where('id', $a)->update(['imap_host' => 'imap.reveal.example', 'imap_port' => 143]);
+        $this->imapProber->users['anna@reveal.example'] = self::SECRET;
+        $op = $this->actingAsRole('operator');
+        $op->postJson('/api/mailboxes/bulk', ['ids' => [$a], 'action' => 'test'])->assertOk();
+        $this->assertSame(['ok', 'ok'], (array) array_values((array) DB::table('mailboxes')->where('id', $a)->first(['auth_status', 'imap_status'])));
+        $this->imapProber->explode = true;
+        $op->postJson('/api/mailboxes/bulk', ['ids' => [$a], 'action' => 'test'])->assertOk();
+        $row = DB::table('mailboxes')->where('id', $a)->first();
+        $this->assertSame(['ok', 'active', 'failed'], [$row->auth_status, $row->status, $row->imap_status]);
+    }
+
+    // ---------------- Our own mail server: sending counts and forwarding ----------------
+
+    /** @return array{string, string} a mail server of our own (answered by the fake) and a domain on it */
+    private function ownServer(): array
+    {
+        FakeMailServerAdapter::reset();
+        $this->restores[] = Registry::override('dovecot_sql', fn () => new FakeMailServerAdapter);
+        $pid = (string) Str::uuid();
+        DB::table('providers')->insert(['id' => $pid, 'org_id' => $this->orgId, 'name' => 'Own', 'kind' => 'dovecot_sql', 'config' => '{}',
+            'smtp_host' => 'mail.own.example', 'smtp_port' => 587, 'smtp_security' => 'starttls']);
+        $did = (string) Str::uuid();
+        DB::table('domains')->insert(['id' => $did, 'org_id' => $this->orgId, 'name' => 'own.example', 'provider_id' => $pid, 'mailbox_capacity' => 10]);
+
+        return [$pid, $did];
+    }
+
+    /** @param array{string, string} $own */
+    private function ownMailbox(array $own, string $local, int $limit = 30): string
+    {
+        $id = (string) Str::uuid();
+        DB::table('mailboxes')->insert(['id' => $id, 'org_id' => $this->orgId, 'domain_id' => $own[1], 'provider_id' => $own[0], 'email' => "$local@own.example",
+            'local_part' => $local, 'status' => 'active', 'sending_status' => 'enabled', 'daily_limit' => $limit]);
+
+        return $id;
+    }
+
+    private static function day(int $ago): string
+    {
+        return gmdate('Y-m-d', time() - $ago * 86400);
+    }
+
+    public function test_volume_of_one_mailbox_is_the_mail_servers_count_per_day_with_zeros_filled(): void
+    {
+        $own = $this->ownServer();
+        $a = $this->ownMailbox($own, 'a', 5);
+        $manual = $this->mailbox('anna');
+        FakeMailServerAdapter::$counters = [
+            ['email' => 'a@own.example', 'day' => self::day(0), 'sent' => 5], ['email' => 'a@own.example', 'day' => self::day(1), 'sent' => 3],
+            ['email' => 'a@own.example', 'day' => self::day(40), 'sent' => 9], ['email' => 'b@own.example', 'day' => self::day(0), 'sent' => 7],
+        ];
+        $this->getJson("/api/mailboxes/$a/volume")->assertStatus(401);
+        $viewer = $this->actingAsRole('viewer');
+
+        $res = $viewer->getJson("/api/mailboxes/$a/volume")->assertOk()->assertJsonPath('available', true)->assertJsonPath('reason', null)->assertJsonPath('dailyLimit', 5);
+        $this->assertSame(['available', 'reason', 'dailyLimit', 'days'], array_keys($res->json()));
+        $days = $res->json('days');
+        $this->assertCount(14, $days);
+        $this->assertSame(['day' => self::day(13), 'sent' => 0], $days[0]);
+        $this->assertSame([['day' => self::day(1), 'sent' => 3], ['day' => self::day(0), 'sent' => 5]], array_slice($days, 12));
+        $this->assertSame([[['a@own.example'], 14]], FakeMailServerAdapter::$historyCalls);
+        $this->assertCount(3, $viewer->getJson("/api/mailboxes/$a/volume?days=3")->assertOk()->json('days'));
+        $this->assertSame(17, array_sum(array_column($viewer->getJson("/api/mailboxes/$a/volume?days=90")->assertOk()->json('days'), 'sent')));
+        foreach (['days=0', 'days=91', 'days=x'] as $bad) {
+            $viewer->getJson("/api/mailboxes/$a/volume?$bad")->assertStatus(400)->assertJsonPath('error', 'validation_error');
+        }
+        $viewer->getJson('/api/mailboxes/'.Str::uuid().'/volume')->assertStatus(404);
+
+        // Another mail server cannot report counts, and an unreachable one is said to be unreachable: never zeros.
+        $viewer->getJson("/api/mailboxes/$manual/volume")->assertOk()
+            ->assertExactJson(['available' => false, 'reason' => 'Sending counts are not available for this mailbox.', 'dailyLimit' => 30, 'days' => []]);
+        FakeMailServerAdapter::$down = true;
+        $viewer->getJson("/api/mailboxes/$a/volume")->assertOk()
+            ->assertExactJson(['available' => false, 'reason' => 'The mail server could not be reached.', 'dailyLimit' => 5, 'days' => []]);
+    }
+
+    public function test_volume_table_lists_a_page_of_mailboxes_with_one_mail_server_query(): void
+    {
+        $own = $this->ownServer();
+        $a = $this->ownMailbox($own, 'a', 5);
+        $this->ownMailbox($own, 'b');
+        $this->mailbox('anna');
+        FakeMailServerAdapter::$counters = [
+            ['email' => 'a@own.example', 'day' => self::day(0), 'sent' => 5], ['email' => 'a@own.example', 'day' => self::day(1), 'sent' => 3],
+            ['email' => 'a@own.example', 'day' => self::day(10), 'sent' => 2],
+        ];
+        $this->getJson('/api/volume')->assertStatus(401);
+        $viewer = $this->actingAsRole('viewer');
+
+        $res = $viewer->getJson('/api/volume')->assertOk()->assertJsonPath('total', 3)->assertJsonPath('page', 1)->assertJsonPath('pageSize', 50);
+        $this->assertSame(['days', 'items', 'total', 'page', 'pageSize'], array_keys($res->json()));
+        $this->assertSame(array_map(self::day(...), [6, 5, 4, 3, 2, 1, 0]), $res->json('days'));
+        $this->assertSame(['a@own.example', 'anna@reveal.example', 'b@own.example'], array_column($res->json('items'), 'email'));
+        $this->assertSame(['id' => $a, 'email' => 'a@own.example', 'domain_name' => 'own.example', 'daily_limit' => 5, 'available' => true, 'counts' => [0, 0, 0, 0, 0, 3, 5], 'total' => 8], $res->json('items.0'));
+        $res->assertJsonPath('items.1.available', false)->assertJsonPath('items.1.counts', null)->assertJsonPath('items.1.total', null)
+            ->assertJsonPath('items.2.counts', [0, 0, 0, 0, 0, 0, 0])->assertJsonPath('items.2.total', 0);
+        $this->assertSame([[['a@own.example', 'b@own.example'], 7]], FakeMailServerAdapter::$historyCalls);
+
+        $viewer->getJson('/api/volume?days=14')->assertOk()->assertJsonPath('items.0.total', 10)->assertJsonCount(14, 'days');
+        $viewer->getJson('/api/volume?days=30&search=OWN')->assertOk()->assertJsonPath('total', 2)->assertJsonCount(30, 'items.0.counts');
+        $viewer->getJson("/api/volume?domainId={$this->domainId}")->assertOk()->assertJsonPath('total', 1)->assertJsonPath('items.0.email', 'anna@reveal.example');
+        $viewer->getJson('/api/volume?pageSize=1&page=3')->assertOk()->assertJsonPath('total', 3)->assertJsonPath('items.0.email', 'b@own.example')->assertJsonCount(1, 'items');
+        foreach (['days=5', 'days=90', 'pageSize=201', 'page=0', 'domainId=abc'] as $bad) {
+            $viewer->getJson("/api/volume?$bad")->assertStatus(400)->assertJsonPath('error', 'validation_error');
+        }
+
+        FakeMailServerAdapter::$down = true;
+        $down = $viewer->getJson('/api/volume')->assertOk();
+        $this->assertSame([false, false, false], array_column($down->json('items'), 'available'));
+        $this->assertSame([null, null, null], array_column($down->json('items'), 'counts'));
+    }
+
+    public function test_forwarding_is_written_to_the_mail_server_first_and_audited(): void
+    {
+        $own = $this->ownServer();
+        $a = $this->ownMailbox($own, 'a');
+        $b = $this->ownMailbox($own, 'b');
+        $manual = $this->mailbox('anna');
+        $url = "/api/mailboxes/$a/forwarding";
+        $this->actingAsRole('operator')->putJson($url, ['forwardTo' => 'boss@elsewhere.example'])->assertStatus(403)->assertJsonPath('message', 'Requires admin role');
+        $admin = $this->actingAsRole('admin');
+
+        $admin->putJson($url, ['forwardTo' => ' Boss@Elsewhere.example '])->assertOk()->assertJsonPath('id', $a)->assertJsonPath('forward_to', 'boss@elsewhere.example')->assertJsonPath('email', 'a@own.example');
+        $this->assertSame([['a@own.example', 'boss@elsewhere.example']], FakeMailServerAdapter::$forwards);
+        $audit = DB::table('audit_logs')->where('action', 'mailbox.forwarding_set')->first();
+        $this->assertSame([$a, ['forwardTo' => 'boss@elsewhere.example']], [$audit->target_id, json_decode($audit->metadata, true)]);
+        $this->actingAsRole('viewer')->getJson('/api/mailboxes?search=a@own')->assertOk()->assertJsonPath('items.0.forward_to', 'boss@elsewhere.example')->assertJsonPath('items.0.imap_status', 'unknown');
+
+        $admin = $this->actingAsRole('admin');
+        foreach ([['forwardTo' => 'not an address'], ['forwardTo' => 'a..b@y.example'], ['forwardTo' => 'x@y.example, z@y.example'], ['forwardTo' => str_repeat('a', 250).'@y.example'], ['forwardTo' => 'A@Own.example'], ['forwardTo' => 7], []] as $bad) {
+            $admin->putJson($url, $bad)->assertStatus(400);
+        }
+        $admin->putJson($url, ['forwardTo' => 'a@own.example'])->assertStatus(400)->assertJsonPath('error', 'bad_request')->assertJsonPath('message', 'A mailbox cannot forward to its own address.');
+        // No chains: b may not forward to a, because a forwards its own mail.
+        $admin->putJson("/api/mailboxes/$b/forwarding", ['forwardTo' => 'a@own.example'])->assertStatus(400)->assertJsonPath('message', 'That mailbox forwards its own mail. Choose an address that does not forward.');
+        $admin->putJson("/api/mailboxes/$manual/forwarding", ['forwardTo' => 'boss@elsewhere.example'])->assertStatus(400)->assertJsonPath('message', 'Forwarding is not available for this mailbox.');
+        $admin->putJson('/api/mailboxes/'.Str::uuid().'/forwarding', ['forwardTo' => null])->assertStatus(404);
+        $this->assertCount(1, FakeMailServerAdapter::$forwards);
+
+        // The mail server cannot be written: nothing is saved.
+        FakeMailServerAdapter::$down = true;
+        $admin->putJson($url, ['forwardTo' => null])->assertStatus(502)->assertJsonPath('error', 'provider_error');
+        $this->assertSame('boss@elsewhere.example', DB::table('mailboxes')->where('id', $a)->value('forward_to'));
+        FakeMailServerAdapter::$down = false;
+        // An alias somebody wrote by hand on the mail server is left alone.
+        FakeMailServerAdapter::$handWritten = ['b@own.example'];
+        $admin->putJson("/api/mailboxes/$b/forwarding", ['forwardTo' => 'boss@elsewhere.example'])->assertStatus(422);
+        $this->assertNull(DB::table('mailboxes')->where('id', $b)->value('forward_to'));
+
+        $admin->putJson($url, ['forwardTo' => '  '])->assertOk()->assertJsonPath('forward_to', null);       // empty = off, like null
+        $this->assertSame(['a@own.example', null], FakeMailServerAdapter::$forwards[1]);
+        $this->assertSame(1, $this->rowCount('audit_logs', ['action' => 'mailbox.forwarding_cleared', 'target_id' => $a]));
+        $this->assertSame(1, $this->rowCount('audit_logs', ['action' => 'mailbox.forwarding_set']));
+        $csv = $admin->get('/api/mailboxes/export.csv')->assertOk()->getContent();
+        $this->assertStringEndsWith(',forward_to,imap_status', trim(strtok($csv, "\n")));
+    }
+
+    public function test_bulk_forwarding_handles_each_mailbox_on_its_own(): void
+    {
+        $own = $this->ownServer();
+        $a = $this->ownMailbox($own, 'a');
+        $b = $this->ownMailbox($own, 'b');
+        $c = $this->ownMailbox($own, 'c');
+        $manual = $this->mailbox('anna');
+        $gone = (string) Str::uuid();
+        FakeMailServerAdapter::$handWritten = ['c@own.example'];
+        $body = ['ids' => [$a, $b, $c, $manual, $gone, $a], 'forwardTo' => 'Boss@Elsewhere.example'];
+        $this->actingAsRole('operator')->postJson('/api/mailboxes/forwarding', $body)->assertStatus(403);
+        $admin = $this->actingAsRole('admin');
+
+        $res = $admin->postJson('/api/mailboxes/forwarding', $body)->assertOk()->assertJsonPath('updated', 2);
+        $this->assertSame(['updated', 'failed'], array_keys($res->json()));
+        $this->assertSame([
+            ['id' => $c, 'email' => 'c@own.example', 'error' => 'The mail server already has its own forwarding rule for this address. It was not changed.'],
+            ['id' => $manual, 'email' => 'anna@reveal.example', 'error' => 'Forwarding is not available for this mailbox.'],
+            ['id' => $gone, 'email' => '', 'error' => 'Mailbox not found'],
+        ], $res->json('failed'));
+        $this->assertSame(['boss@elsewhere.example', 'boss@elsewhere.example', null], DB::table('mailboxes')->whereIn('id', [$a, $b, $c])->orderBy('email')->pluck('forward_to')->all());
+        $this->assertSame(2, $this->rowCount('audit_logs', ['action' => 'mailbox.forwarding_set']));
+
+        // One of the selected mailboxes is the target itself: only that one is refused.
+        $res = $admin->postJson('/api/mailboxes/forwarding', ['ids' => [$a, $b], 'forwardTo' => 'b@own.example'])->assertOk();
+        $this->assertSame([0, 'That mailbox forwards its own mail. Choose an address that does not forward.', 'A mailbox cannot forward to its own address.'],
+            [$res->json('updated'), $res->json('failed.0.error'), $res->json('failed.1.error')]);
+
+        $admin->postJson('/api/mailboxes/forwarding', ['ids' => [$a, $b], 'forwardTo' => null])->assertOk()->assertExactJson(['updated' => 2, 'failed' => []]);
+        $this->assertSame(0, DB::table('mailboxes')->whereNotNull('forward_to')->count());
+        $this->assertSame(2, $this->rowCount('audit_logs', ['action' => 'mailbox.forwarding_cleared']));
+
+        foreach ([['ids' => [], 'forwardTo' => null], ['ids' => ['x'], 'forwardTo' => null], ['ids' => [$a]], ['forwardTo' => null], ['ids' => array_fill(0, 501, $a), 'forwardTo' => null]] as $bad) {
+            $admin->postJson('/api/mailboxes/forwarding', $bad)->assertStatus(400)->assertJsonPath('error', 'validation_error');
+        }
+        $admin->postJson('/api/mailboxes/forwarding', ['ids' => [$a], 'forwardTo' => 'nope'])->assertStatus(400)->assertJsonPath('message', 'Enter a valid email address to forward to.');
     }
 }

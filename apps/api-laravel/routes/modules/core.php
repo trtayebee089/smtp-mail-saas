@@ -17,6 +17,8 @@ Route::middleware('role:viewer')->group(function () {
     Route::get('/api/mailboxes', [MailboxController::class, 'index']);
     Route::get('/api/mailboxes/export.csv', [MailboxController::class, 'exportCsv']);
     Route::get('/api/mailboxes/{id}', [MailboxController::class, 'show']);
+    Route::get('/api/mailboxes/{id}/volume', [MailboxController::class, 'volume']);
+    Route::get('/api/volume', [MailboxController::class, 'volumeOverview']);
     Route::get('/api/test-recipients', [MailboxController::class, 'testRecipients']);
 
     Route::get('/api/provisioning/batches', [ProvisioningController::class, 'batches']);
@@ -41,6 +43,8 @@ Route::middleware('role:operator')->group(function () {
 Route::middleware('role:admin')->group(function () {
     Route::put('/api/mailboxes/{id}/password', [MailboxController::class, 'password']);
     Route::post('/api/mailboxes/{id}/test-send', [MailboxController::class, 'testSend']);
+    Route::put('/api/mailboxes/{id}/forwarding', [MailboxController::class, 'forwarding']);
+    Route::post('/api/mailboxes/forwarding', [MailboxController::class, 'forwardingBulk']);
 });
 
 // 60 per hour per address, counted before the sign-in check, as before.

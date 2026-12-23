@@ -2,10 +2,14 @@
 
 namespace App\Services;
 
+use App\Providers\Mail\ProviderAdapter;
+use App\Providers\Mail\ProviderError;
 use App\Providers\Mail\Registry;
 use App\Support\Actor;
 use App\Support\ApiError;
 use App\Support\Csv;
+use App\Support\Imap\ImapProbe;
+use App\Support\Imap\ImapProber;
 use App\Support\MailboxRules;
 use App\Support\Rows;
 use App\Support\Smtp\SmtpProbe;
@@ -14,6 +18,7 @@ use App\Support\Validation;
 use App\Support\Vault;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use stdClass;
 use Throwable;
@@ -32,12 +37,13 @@ final class Mailboxes
         m.smtp_host, m.smtp_port, m.smtp_security, m.smtp_username, (m.credential_id IS NOT NULL) AS has_credential,
         m.imap_host, m.imap_port, m.status, m.auth_status, m.sending_status, m.daily_limit,
         CASE WHEN m.sent_today_date = UTC_DATE() THEN m.sent_today ELSE 0 END AS sent_today,
-        m.last_test_at, m.last_success_test_at, m.last_error, m.paused_reason, m.created_at, m.updated_at,
+        m.last_test_at, m.last_success_test_at, m.last_error, m.paused_reason,
+        m.forward_to, m.imap_status, m.last_imap_test_at, m.last_imap_error, m.created_at, m.updated_at,
         d.name AS domain_name, p.name AS provider_name, p.kind AS provider_kind';
 
     private const SORTS = ['email' => 'm.email', 'created_at' => 'm.created_at', 'status' => 'm.status', 'last_test_at' => 'm.last_test_at', 'domain' => 'd.name'];
 
-    private const DATES = ['last_test_at', 'last_success_test_at', 'created_at', 'updated_at'];
+    private const DATES = ['last_test_at', 'last_success_test_at', 'last_imap_test_at', 'created_at', 'updated_at'];
 
     private const ALIASES = [
         'email' => ['email', 'email_address', 'mailbox', 'address', 'email_account', 'from_email'],
@@ -685,7 +691,7 @@ final class Mailboxes
         }
         $rows = $q->orderBy('d.name')->orderBy('m.email')->get()->map(self::shape(...))->all();
         $columns = ['email', 'domain_name', 'provider_name', 'provider_kind', 'external_id', 'smtp_host', 'smtp_port', 'smtp_security', 'smtp_username',
-            'imap_host', 'imap_port', 'status', 'auth_status', 'sending_status', 'daily_limit', 'sent_today', 'last_success_test_at', 'last_error', 'created_at'];
+            'imap_host', 'imap_port', 'status', 'auth_status', 'sending_status', 'daily_limit', 'sent_today', 'last_success_test_at', 'last_error', 'created_at', 'forward_to', 'imap_status'];
 
         return Csv::stringify($rows, $columns);
     }
@@ -798,7 +804,271 @@ final class Mailboxes
                 Audit::log($actor, 'mailbox.test_send', ['type' => 'mailbox', 'id' => $id], ['recipient' => $sendTo, 'accepted' => $r['messageAccepted']]);
             }
         });
+        // Information only: the IMAP result never changes status, the sending gate or the SMTP fields.
+        $r['imap'] = self::imapCheck($m, $password);
 
         return $r;
+    }
+
+    // ---------------- IMAP sign-in test ----------------
+
+    /** The IMAP client. Tests bind 'imap.probe' to a fake so nothing leaves the machine. */
+    public static function imapProber(): ImapProber
+    {
+        return app()->bound('imap.probe') ? app('imap.probe') : new ImapProbe;
+    }
+
+    /**
+     * Signs in to the mailbox's IMAP server and out again (no mail is read) and stores the result on the mailbox.
+     * It is information only and never throws: the SMTP test, the queued test and the verify step all go on whatever
+     * happens here. null = the mailbox has no IMAP host or port, so nothing was attempted.
+     *
+     * @param  object  $m  a mailboxes row with the provider's connect_timeout_ms and auth_timeout_ms
+     * @return array{connected: bool, tls: string, auth: string, stageFailed: ?string, error: ?string, durationMs: int}|null
+     */
+    public static function imapCheck(object $m, string $password): ?array
+    {
+        $attempted = ! empty($m->imap_host) && ! empty($m->imap_port);
+        $r = null;
+        if ($attempted) {
+            $started = microtime(true);
+            try {
+                $p = self::imapProber()->probe([
+                    'host' => $m->imap_host, 'port' => (int) $m->imap_port, 'username' => $m->smtp_username ?: $m->email, 'password' => $password,
+                    'connectTimeoutMs' => min((int) ($m->connect_timeout_ms ?? config('mailinfra.smtp.connect_timeout_ms')), 60000),
+                    'authTimeoutMs' => min((int) ($m->auth_timeout_ms ?? config('mailinfra.smtp.auth_timeout_ms')), 60000),
+                    'allowInvalidCerts' => self::$probeOverrides['allowInvalidCerts'] ?? (config('mailinfra.smtp_probe.allow_invalid_certs') && ! app()->isProduction()),
+                    'requireTls' => app()->isProduction(),
+                ]);
+                $r = [
+                    'connected' => (bool) $p['connected'], 'tls' => $p['tls'], 'auth' => $p['auth'], 'stageFailed' => $p['stageFailed'],
+                    'error' => $p['error'] === null ? null : mb_substr((string) $p['error'], 0, 2000), 'durationMs' => (int) $p['durationMs'],
+                ];
+            } catch (Throwable $e) {
+                // The password must never reach an error text, whatever threw.
+                $r = [
+                    'connected' => false, 'tls' => ImapProbe::isImplicitTlsPort((int) $m->imap_port) ? 'implicit' : 'none', 'auth' => 'not_attempted', 'stageFailed' => 'connect',
+                    'error' => mb_substr(str_replace($password, '***', $e->getMessage()), 0, 500), 'durationMs' => (int) round((microtime(true) - $started) * 1000),
+                ];
+            }
+        }
+        try {
+            $ok = $r !== null && $r['auth'] === 'ok' && ! $r['stageFailed'];
+            DB::table('mailboxes')->where('id', $m->id)->update($r === null
+                ? ['imap_status' => 'unknown', 'last_imap_error' => null]
+                : ['imap_status' => $ok ? 'ok' : 'failed', 'last_imap_test_at' => now(), 'last_imap_error' => $ok ? null : ($r['error'] ?? 'IMAP sign-in failed')]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return $r;
+    }
+
+    // ---------------- Our own mail server: sending counts and forwarding ----------------
+
+    private const NO_COUNTS = 'Sending counts are not available for this mailbox.';
+
+    private const UNREACHABLE = 'The mail server could not be reached.';
+
+    private const FORWARD_ADDRESS = '/^[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+$/';
+
+    /**
+     * The adapter of a mailbox's mail server when it is our own and offers $method; null otherwise.
+     *
+     * @param  array<string, ?ProviderAdapter>  $cache  one adapter (one connection) per mail server within a call
+     */
+    private static function mailServer(string $providerId, string $method, array &$cache = []): ?ProviderAdapter
+    {
+        if (! array_key_exists($providerId, $cache)) {
+            $row = DB::table('providers')->where('id', $providerId)->first();
+            $cache[$providerId] = $row && $row->kind === 'dovecot_sql' ? Registry::adapterFor(Registry::normalize($row)) : null;
+        }
+        $adapter = $cache[$providerId];
+
+        return $adapter && method_exists($adapter, $method) ? $adapter : null;
+    }
+
+    /** @return list<string> the last $days UTC days as YYYY-MM-DD, oldest first, ending today */
+    private static function dayList(int $days): array
+    {
+        $now = time();
+        $out = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $out[] = gmdate('Y-m-d', $now - $i * 86400);
+        }
+
+        return $out;
+    }
+
+    /**
+     * What the mail server counted for one mailbox per UTC day (recipients accepted at submission).
+     * When the counts cannot be read the answer says so; zeros are never made up.
+     *
+     * @return array{available: bool, reason: ?string, dailyLimit: int, days: list<array{day: string, sent: int}>}
+     */
+    public static function mailboxVolume(string $orgId, string $id, int $days): array
+    {
+        $m = DB::table('mailboxes')->where('id', $id)->where('org_id', $orgId)->first(['email', 'daily_limit', 'provider_id']);
+        if (! $m) {
+            throw ApiError::notFound('Mailbox');
+        }
+        $out = fn (bool $available, ?string $reason, array $series) => ['available' => $available, 'reason' => $reason, 'dailyLimit' => (int) $m->daily_limit, 'days' => $series];
+        $adapter = self::mailServer($m->provider_id, 'mailboxSendingHistory');
+        if (! $adapter) {
+            return $out(false, self::NO_COUNTS, []);
+        }
+        try {
+            $rows = $adapter->mailboxSendingHistory([$m->email], $days);
+        } catch (Throwable $e) {
+            Log::warning('Sending counts could not be read from the mail server', ['error' => $e->getMessage()]);
+
+            return $out(false, self::UNREACHABLE, []);
+        }
+        $sent = [];
+        foreach ($rows as $row) {
+            $sent[$row['day']] = (int) $row['sent'];
+        }
+
+        return $out(true, null, array_map(fn ($d) => ['day' => $d, 'sent' => $sent[$d] ?? 0], self::dayList($days)));
+    }
+
+    /**
+     * Mailboxes × days: one page of mailboxes sorted by address, with what each sent per UTC day.
+     * One mail server query per mail server on the page.
+     *
+     * @param  array{days: int, page: int, pageSize: int, search?: ?string, domainId?: ?string}  $f
+     * @return array{days: list<string>, items: list<array<string, mixed>>, total: int, page: int, pageSize: int}
+     */
+    public static function volumeOverview(string $orgId, array $f): array
+    {
+        $days = self::dayList($f['days']);
+        $filters = ['search' => $f['search'] ?? null, 'domainId' => $f['domainId'] ?? null];
+        $rows = self::applyFilters(self::query(), $orgId, $filters)->orderBy('m.email')->orderBy('m.id')
+            ->limit($f['pageSize'])->offset(($f['page'] - 1) * $f['pageSize'])
+            ->get(['m.id', 'm.email', 'd.name as domain_name', 'm.daily_limit', 'm.provider_id']);
+        $available = [];
+        $sent = [];
+        foreach ($rows->groupBy('provider_id') as $providerId => $group) {
+            $available[$providerId] = false;
+            $adapter = self::mailServer((string) $providerId, 'mailboxSendingHistory');
+            if (! $adapter) {
+                continue;
+            }
+            try {
+                foreach ($adapter->mailboxSendingHistory($group->pluck('email')->all(), count($days)) as $row) {
+                    $sent[strtolower($row['email'])][$row['day']] = (int) $row['sent'];
+                }
+                $available[$providerId] = true;
+            } catch (Throwable $e) {
+                Log::warning('Sending counts could not be read from the mail server', ['error' => $e->getMessage()]);
+            }
+        }
+        $items = [];
+        foreach ($rows as $m) {
+            $ok = $available[$m->provider_id];
+            $counts = $ok ? array_map(fn ($d) => $sent[strtolower($m->email)][$d] ?? 0, $days) : null;
+            $items[] = [
+                'id' => $m->id, 'email' => $m->email, 'domain_name' => $m->domain_name, 'daily_limit' => (int) $m->daily_limit,
+                'available' => $ok, 'counts' => $counts, 'total' => $ok ? array_sum($counts) : null,
+            ];
+        }
+
+        return [
+            'days' => $days, 'items' => $items, 'total' => self::applyFilters(self::query(), $orgId, $filters)->count(),
+            'page' => $f['page'], 'pageSize' => $f['pageSize'],
+        ];
+    }
+
+    /** The address to forward to, lower-cased and trimmed; null or empty = forwarding off. */
+    public static function forwardTarget(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $to = strtolower(trim($value));
+        if ($to === '') {
+            return null;
+        }
+        if (strlen($to) > 254 || ! preg_match(self::FORWARD_ADDRESS, $to) || str_contains($to, '..')) {
+            throw ApiError::badRequest('Enter a valid email address to forward to.');
+        }
+
+        return $to;
+    }
+
+    /**
+     * Sets or clears the forwarding of one mailbox. The mail server is written first; when that fails nothing is saved.
+     *
+     * @param  array<string, ?ProviderAdapter>  $adapters
+     */
+    private static function applyForwarding(Actor $actor, string $id, ?string $to, array &$adapters): void
+    {
+        DB::transaction(function () use ($actor, $id, $to, &$adapters) {
+            $m = DB::table('mailboxes')->where('id', $id)->where('org_id', $actor->orgId)->lockForUpdate()->first(['id', 'email', 'provider_id']);
+            if (! $m) {
+                throw ApiError::notFound('Mailbox');
+            }
+            if ($to !== null) {
+                if ($to === strtolower($m->email)) {
+                    throw ApiError::badRequest('A mailbox cannot forward to its own address.');
+                }
+                if (DB::table('mailboxes')->where('org_id', $actor->orgId)->where('email', $to)->whereNotNull('forward_to')->exists()) {
+                    throw ApiError::badRequest('That mailbox forwards its own mail. Choose an address that does not forward.');
+                }
+            }
+            $adapter = self::mailServer($m->provider_id, 'setMailboxForward', $adapters);
+            if (! $adapter) {
+                throw ApiError::badRequest('Forwarding is not available for this mailbox.');
+            }
+            $adapter->setMailboxForward($m->email, $to);
+            DB::table('mailboxes')->where('id', $id)->update(['forward_to' => $to, 'updated_at' => now()]);
+            if ($to !== null) {
+                Audit::log($actor, 'mailbox.forwarding_set', ['type' => 'mailbox', 'id' => $id], ['forwardTo' => $to]);
+            } else {
+                Audit::log($actor, 'mailbox.forwarding_cleared', ['type' => 'mailbox', 'id' => $id]);
+            }
+        });
+    }
+
+    /**
+     * A copy of every incoming message goes to $forwardTo; the mailbox keeps its own copy. null turns it off.
+     *
+     * @return array<string, mixed> the mailbox
+     */
+    public static function setForwarding(Actor $actor, string $id, ?string $forwardTo): array
+    {
+        $adapters = [];
+        self::applyForwarding($actor, $id, self::forwardTarget($forwardTo), $adapters);
+
+        return self::getMailbox($actor->orgId, $id);
+    }
+
+    /**
+     * The same change for many mailboxes. Each is handled on its own; a failure is listed and the rest go on.
+     *
+     * @param  list<string>  $ids
+     * @return array{updated: int, failed: list<array{id: string, email: string, error: string}>}
+     */
+    public static function setForwardingBulk(Actor $actor, array $ids, ?string $forwardTo): array
+    {
+        $to = self::forwardTarget($forwardTo);
+        $ids = array_values(array_unique($ids));
+        $emails = DB::table('mailboxes')->where('org_id', $actor->orgId)->whereIn('id', $ids)->pluck('email', 'id');
+        $adapters = [];
+        $updated = 0;
+        $failed = [];
+        foreach ($ids as $id) {
+            try {
+                self::applyForwarding($actor, $id, $to, $adapters);
+                $updated++;
+            } catch (ApiError|ProviderError $e) {
+                $failed[] = ['id' => $id, 'email' => $emails[$id] ?? '', 'error' => $e->getMessage()];
+            } catch (Throwable $e) {
+                report($e);
+                $failed[] = ['id' => $id, 'email' => $emails[$id] ?? '', 'error' => 'The change could not be saved.'];
+            }
+        }
+
+        return ['updated' => $updated, 'failed' => $failed];
     }
 }

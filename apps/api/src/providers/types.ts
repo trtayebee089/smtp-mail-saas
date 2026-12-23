@@ -86,6 +86,10 @@ export interface ProviderAdapter {
   setTransportPaused?(transport: string, paused: boolean): Promise<void>;
   /** Own mail server only: the daily sending limit the server enforces for this mailbox at submission. */
   setMailboxDailyLimit?(email: string, limit: number | null): Promise<void>;
+  /** Own mail server only: recipients accepted per mailbox and UTC day, for the last `days` days including today. */
+  mailboxSendingHistory?(emails: string[], days: number): Promise<Array<{ email: string; day: string; sent: number }>>;
+  /** Own mail server only: forward a copy of the mailbox's incoming mail to one address (null = stop). */
+  setMailboxForward?(email: string, forwardTo: string | null): Promise<void>;
   close?(): Promise<void>;
 }
 

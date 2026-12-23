@@ -10,6 +10,10 @@ const tab = ref<Tab>('overview');
 const pw = ref('');
 const rcpt = ref('');
 const edit = ref<any>(null);
+/** Result of the last Test pressed in this drawer (SMTP keys at the top level, IMAP under `imap`). */
+const lastTest = ref<any>(null);
+watch(() => props.id, () => { lastTest.value = null; });
+const TLS_LABEL: Record<string, string> = { implicit: 'SSL/TLS', starttls: 'STARTTLS', none: 'no encryption' };
 const tabs = computed<Tab[]>(() => ['overview', 'tests', 'jobs', ...(can('operator') ? ['edit' as const] : [])]);
 const after = () => { reload(); emit('changed'); };
 
@@ -21,7 +25,12 @@ function pickTab(t: Tab) {
     edit.value = { dailyLimit: x.daily_limit, smtpHost: x.smtp_host, smtpPort: x.smtp_port, smtpSecurity: x.smtp_security, smtpUsername: x.smtp_username, firstName: x.first_name, lastName: x.last_name };
   }
 }
-const test = () => run(() => api(`/api/mailboxes/${props.id}/test`, { method: 'POST' }), (r: any) => r.auth === 'ok' ? `SMTP auth OK (${r.durationMs} ms)` : `Test failed at ${r.stageFailed}: ${r.error}`).then(after);
+function testMessage(r: any) {
+  const smtp = r.auth === 'ok' ? `SMTP sign-in OK (${r.durationMs} ms).` : `SMTP test failed at ${r.stageFailed}: ${r.error}`;
+  if (!r.imap) return smtp;
+  return `${smtp} ${r.imap.auth === 'ok' ? 'IMAP sign-in OK.' : `IMAP test failed at ${r.imap.stageFailed}: ${r.imap.error}`}`;
+}
+const test = () => run(() => api(`/api/mailboxes/${props.id}/test`, { method: 'POST' }), testMessage).then((r) => { if (r) lastTest.value = r; after(); });
 const retry = () => run(() => api(`/api/mailboxes/${props.id}/retry`, { method: 'POST' }), 'Re-verification queued').then(after);
 const pause = () => run(() => api('/api/mailboxes/bulk', { method: 'POST', body: { ids: [props.id], action: 'pause', reason: 'Paused from detail view' } }), 'Paused').then(after);
 const resume = () => run(() => api('/api/mailboxes/bulk', { method: 'POST', body: { ids: [props.id], action: 'resume' } }), 'Resumed').then(after);
@@ -31,7 +40,7 @@ function disable() {
 }
 const replacePw = () => run(() => api(`/api/mailboxes/${props.id}/password`, { method: 'PUT', body: { password: pw.value } }), 'Credential replaced. Run a test.').then(() => { pw.value = ''; after(); });
 const sendTest = () => run(() => api(`/api/mailboxes/${props.id}/test-send`, { method: 'POST', body: { recipient: rcpt.value } }),
-  (r: any) => r.messageAccepted ? 'Message accepted by SMTP server (not proof of delivery or inbox placement)' : `Not accepted: ${r.error}`).then(after);
+  (r: any) => r.messageAccepted ? 'Message accepted by SMTP server (not proof of delivery or inbox placement)' : `Not accepted: ${r.error}`).then((r) => { if (r) lastTest.value = r; after(); });
 const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH', body: edit.value }), 'Saved').then((r) => { if (r) { tab.value = 'overview'; after(); } });
 </script>
 
@@ -42,7 +51,7 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
       <span class="row"><Pill :value="m.status" /><Pill :value="m.auth_status" :label="`auth ${m.auth_status}`" /><Pill :value="m.sending_status" :label="`sending ${m.sending_status.replace('_', ' ')}`" /></span>
     </template>
     <template v-if="m && can('operator')" #actions>
-      <button class="btn sm primary" :disabled="busy" @click="test"><span v-if="busy" class="spinner" /><Icon v-else name="zap" />Test SMTP</button>
+      <button class="btn sm primary" :disabled="busy" @click="test"><span v-if="busy" class="spinner" /><Icon v-else name="zap" />Test</button>
     </template>
     <template v-if="m">
       <div class="tabs">
@@ -51,6 +60,28 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
 
       <div v-if="tab === 'overview'" class="stack">
         <Notice v-if="m.last_error" tone="bad">{{ m.last_error }}</Notice>
+        <div v-if="lastTest" class="dns-rec">
+          <div class="row wrap">
+            <b class="small">Test just now</b><span class="spacer" />
+          </div>
+          <div class="row wrap" style="margin-top: 8px">
+            <span class="tag">SMTP</span>
+            <Pill :value="lastTest.auth === 'ok' ? 'ok' : lastTest.auth === 'failed' ? 'failed' : 'not_attempted'" :label="lastTest.auth === 'ok' ? 'sign-in ok' : lastTest.auth === 'failed' ? 'sign-in failed' : 'sign-in not tried'" />
+            <span class="muted small">{{ lastTest.durationMs }} ms</span>
+          </div>
+          <div v-if="lastTest.error" class="small" style="color: var(--bad); margin-top: 6px">{{ lastTest.stageFailed }}: {{ lastTest.error }}</div>
+          <div class="row wrap" style="margin-top: 10px">
+            <span class="tag">IMAP</span>
+            <template v-if="lastTest.imap">
+              <Pill :value="lastTest.imap.connected ? 'ok' : 'failed'" :label="lastTest.imap.connected ? 'connected' : 'no connect'" />
+              <Pill v-if="lastTest.imap.connected" :value="lastTest.imap.tls === 'none' ? 'warn' : 'ok'" :label="TLS_LABEL[lastTest.imap.tls] ?? lastTest.imap.tls" />
+              <Pill :value="lastTest.imap.auth === 'ok' ? 'ok' : lastTest.imap.auth === 'failed' ? 'failed' : 'not_attempted'" :label="lastTest.imap.auth === 'ok' ? 'sign-in ok' : lastTest.imap.auth === 'failed' ? 'sign-in failed' : 'sign-in not tried'" />
+              <span class="muted small">{{ lastTest.imap.durationMs }} ms</span>
+            </template>
+            <span v-else class="muted small">Not tested. This mailbox has no IMAP host or port.</span>
+          </div>
+          <div v-if="lastTest.imap?.error" class="small" style="color: var(--bad); margin-top: 6px">{{ lastTest.imap.stageFailed }}: {{ lastTest.imap.error }}</div>
+        </div>
         <MailboxesConnectionSettings :m="m" />
         <dl class="kv">
           <dt>Domain</dt><dd>{{ m.domain_name }}</dd>
@@ -60,6 +91,15 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
           </template>
           <dt>Daily limit / used today</dt><dd>{{ m.daily_limit }} / {{ m.sent_today }}</dd>
           <dt>Last successful test</dt><dd>{{ fmtDate(m.last_success_test_at) }}</dd>
+          <dt>IMAP sign-in</dt>
+          <dd>
+            <div class="row wrap">
+              <Pill v-if="m.imap_status === 'ok' || m.imap_status === 'failed'" :value="m.imap_status" />
+              <Pill v-else value="unknown" label="not tested" />
+              <span v-if="m.last_imap_test_at" class="muted small" :title="fmtDate(m.last_imap_test_at)">tested {{ fmtAgo(m.last_imap_test_at) }}</span>
+            </div>
+            <div v-if="m.imap_status === 'failed' && m.last_imap_error" class="small" style="color: var(--bad); margin-top: 4px">{{ m.last_imap_error }}</div>
+          </dd>
           <dt>Created</dt><dd>{{ fmtDate(m.created_at) }}</dd>
           <template v-if="m.paused_reason"><dt>Paused reason</dt><dd>{{ m.paused_reason }}</dd></template>
         </dl>
@@ -69,6 +109,10 @@ const save = () => run(() => api(`/api/mailboxes/${props.id}`, { method: 'PATCH'
           <button v-if="can('operator') && (m.status === 'paused' || m.status === 'disabled')" class="btn sm" @click="resume"><Icon name="play" />Resume</button>
           <button v-if="can('admin') && m.status !== 'disabled'" class="btn sm danger" @click="disable">Disable</button>
         </div>
+        <div class="section-title">Sent per day</div>
+        <MailboxesVolumeChart :id="m.id" />
+        <div class="section-title">Forwarding</div>
+        <MailboxesForwarding :m="m" @changed="after" />
         <template v-if="can('admin')">
           <div class="section-title">Rotate credential</div>
           <div class="row"><input v-model="pw" class="input" type="password" autocomplete="new-password" placeholder="New SMTP password" style="flex: 1">

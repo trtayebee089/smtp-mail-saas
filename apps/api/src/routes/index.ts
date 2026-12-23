@@ -16,6 +16,7 @@ import * as providers from '../services/providers.js';
 import * as sendingIps from '../services/sendingIps.js';
 import * as provisioning from '../services/provisioning.js';
 import * as suppressions from '../services/suppressions.js';
+import * as volume from '../services/volume.js';
 import { verifyLogin } from '../auth/auth.js';
 import { autoSetupDomain } from '../services/domainSetup.js';
 
@@ -174,6 +175,25 @@ export async function registerRoutes(app: FastifyInstance) {
       .header('Content-Disposition', `attachment; filename="mailboxes-${new Date().toISOString().slice(0, 10)}.csv"`).send(csv);
   });
   app.get('/api/mailboxes/:id', viewer, async (req) => mailboxes.getMailbox(actor(req).orgId, idParam.parse(req.params).id));
+  // Sending volume per UTC day, as counted by our own mail server. Available in Mailbox mode and full mode.
+  app.get('/api/mailboxes/:id/volume', viewer, async (req) =>
+    volume.mailboxVolume(actor(req).orgId, idParam.parse(req.params).id, z.object({ days: z.coerce.number().int().min(1).max(90).default(14) }).parse(req.query).days));
+  app.get('/api/volume', viewer, async (req) => {
+    const f = z.object({
+      days: z.coerce.number().int().refine((n) => [7, 14, 30].includes(n), 'days must be 7, 14 or 30').default(7),
+      search: z.string().max(200).optional(), domainId: z.union([uuid, z.literal('')]).optional(),
+      page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(50),
+    }).parse(req.query);
+    return volume.volumeTable(actor(req).orgId, { ...f, domainId: f.domainId || undefined });
+  });
+  // Forwarding: a copy of every incoming message goes to one other address; the mailbox keeps its own copy.
+  const forwardTo = z.string().max(254).nullable();
+  app.put('/api/mailboxes/:id/forwarding', admin, async (req) =>
+    mailboxes.setMailboxForwarding(actor(req), idParam.parse(req.params).id, z.object({ forwardTo }).parse(req.body).forwardTo));
+  app.post('/api/mailboxes/forwarding', admin, async (req) => {
+    const b = z.object({ ids: z.array(uuid).min(1).max(500), forwardTo }).parse(req.body);
+    return mailboxes.setMailboxesForwarding(actor(req), b.ids, b.forwardTo);
+  });
   const registerBody = z.object({
     email: z.string().min(3).max(320), providerId: uuid, firstName: z.string().max(100).nullable().optional(), lastName: z.string().max(100).nullable().optional(),
     externalId: z.string().max(200).nullable().optional(), smtpHost: z.string().max(253).nullable().optional(), smtpPort: z.number().int().min(1).max(65535).nullable().optional(),

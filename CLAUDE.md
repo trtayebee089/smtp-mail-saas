@@ -50,19 +50,25 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 - **Nuxt panel complete.** Go-live, Reputation, Campaigns, Pilot and Suppressions are real pages. The Fastify API serves the Nuxt build (`apps/web-nuxt/.output/public`), the production image builds it, and **the React panel (`apps/web`) is removed** from the repo.
 - **Unsubscribe test fixed** (it needed full mode set in the test itself).
 
+**Latest (2026-12-23, committed, not pushed):** three mailbox features taken from what Maildoso offers, in both APIs and the panel.
+- **IMAP sign-in test.** The mailbox Test (and the automatic test after creation) also signs in over IMAP. The result is shown in the drawer and stored (`imap_status`, `last_imap_test_at`, `last_imap_error`); a failed row gets a warning mark in the Mailboxes table. It is information only and never changes a mailbox's status. Port 993 and ports that remap it (such as 12993) are implicit TLS.
+- **Daily volume.** A "Sent per day" chart (14 days) in the mailbox drawer and a new **Sending volume** page (`/volume`, mailboxes × days, 7/14/30). Numbers come from the mail server's own counter (`mail_send_counters`), so they exist only for mailboxes on our own mail server; others show "n/a", never zeros.
+- **Forwarding.** One forwarding address per mailbox (`forward_to`), set by admins in the drawer or in bulk; the mailbox keeps its own copy. Written to the mail server's `mail_aliases`; a hand-written alias there is never changed. Mail forwarded to an outside address keeps the original sender (no sender rewriting), so SPF alone will not pass there; DKIM does.
+- New routes: `GET /api/mailboxes/:id/volume`, `GET /api/volume`, `PUT /api/mailboxes/:id/forwarding`, `POST /api/mailboxes/forwarding`. Migrations: Fastify `012`, Laravel `2026_12_23_000010`.
+
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
 - **Deployment:** not live anywhere. Needs a VPS (see section 7). The VPS kit and `deploy/install.sh` have still never run on a real server.
-- **Panel "sent today"** still comes from the panel's own counter, which outside tools do not touch; the mail server's real count is available through the adapter (`mailboxSendingToday`) but not shown yet.
+- **Panel "sent today"** in the mailbox details still comes from the panel's own counter; the real per-day counts are in the new volume views.
 - **Not exercised for real:** Laravel jobs under load on a real queue, the IMAP bounce reader against a real inbox, tool pushes (no API keys), the MySQL mail server outside the local check script.
 
 **Next candidates (ask the user which):**
 1. Get a VPS, deploy the panel and the mail server.
 2. Cut over to Laravel + MySQL: migrate the data, switch `deploy/` to the Laravel image, retire `apps/api`.
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
-4. Show the mail server's own "sent today" count in the panel.
+4. More from the Maildoso comparison: reputation score per mailbox, advice cards, password reset, timed rest for a burned mailbox.
 
-**Tests (2026-12-23):** Node 160 pass, none failing (the old unsubscribe failure is fixed; `mta.test.ts` needs the mail server container and must not be run twice within a minute because of the AUTH rate limit). Laravel 278 pass, 1 skipped on purpose. Nuxt typecheck and build clean. MySQL mail server check script: 14 of 14.
+**Tests (2026-12-23):** Node 191 pass, none failing (the old unsubscribe failure is fixed; `mta.test.ts` needs the mail server container and must not be run twice within a minute because of the AUTH rate limit). Laravel 293 pass, 1 skipped on purpose. Nuxt typecheck and build clean. MySQL mail server check script: 14 of 14.
 
 ---
 
@@ -124,6 +130,9 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | Mailboxes | SMTP probe: connect, TLS, AUTH (refuses creds without TLS); verify throttled 30/min | ✅ | `lib/smtpProbe.ts` |
 | Mailboxes | CSV import (both Maildoso layouts, dry-run preview, 1,000 rows tested) | ✅ | Mailboxes → Import CSV |
 | Mailboxes | Connection settings card per mailbox + Reveal password (admin, audited, 60/h) | ✅ | Mailbox drawer |
+| Mailboxes | IMAP sign-in test alongside the SMTP test (manual and after creation), stored per mailbox, information only | ✅ L | `lib/imapProbe.ts`, `Support/Imap/ImapProbe.php` |
+| Mailboxes | Sent per day: drawer chart and Sending volume page, from the mail server's counter (own mail server only) | ✅ L | `services/volume.ts`, `pages/volume.vue` |
+| Mailboxes | Forwarding to one address per mailbox, single and bulk, admin only, audited; mailbox keeps its copy | ✅ L local | `mailboxes.ts`, `MailboxesForwarding.vue` |
 | Export | Instantly (15 cols) / Smartlead (19 cols) CSV in Maildoso's exact layout, passwords empty | ✅ | |
 | Export | Owner-only file *with* passwords: type `INCLUDE PASSWORDS`, 10/h, `no-store`, audited | ✅ | |
 | Export | Push to Instantly / Smartlead APIs | 🟡 needs API keys | `services/toolExport.ts` |
@@ -207,6 +216,7 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 | 2026-12-23 | "Complete all the code left to build": Laravel port finished, mail server daily limit and MySQL option, pause alert, Nuxt full-mode pages, React panel removed | user |
 | 2026-12-23 | Over the daily limit the mail server answers a temporary 450 and never moves mail to another mailbox or IP; if its database is unreachable it defers mail (fails closed) | Claude, following the project rules |
 | 2026-12-23 | Pause alert goes to a webhook URL only (`ALERT_WEBHOOK_URL`); no email channel | Claude |
+| 2026-12-23 | Build the first three items of the Maildoso comparison: daily volume view, IMAP sign-in test, forwarding. Forwarding is plain (no sender rewriting) and an IMAP failure never changes a mailbox's status | user / Claude |
 
 ---
 
@@ -268,3 +278,4 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 - **2026-12-22:** ran the project; reviewed the Maildoso build guide (Google Doc) and built the fixed sending IP pool with pause-on-listing; continued the Laravel port (mail servers module).
 - **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme; other pages matched to it, small-screen menu fixed, MailVolt brand and logo.
 - **2026-12-23:** "anything left to build?", then "complete all of the code list": finished the Laravel port, mail server daily limit and MySQL option, pause alert, Nuxt full-mode pages; removed the React panel.
+- **2026-12-23 (later):** read Oliul's forwarded Maildoso support thread (no IP details in it); "what should MailVolt add from Maildoso?"; built the IMAP sign-in test, daily volume views and forwarding.

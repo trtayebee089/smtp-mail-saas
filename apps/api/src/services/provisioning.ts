@@ -10,7 +10,7 @@ import type { ProviderRow } from '../providers/types.js';
 import { enqueueProvisioning } from '../queue/queues.js';
 import { audit, type Actor } from './audit.js';
 import { runDnsCheck } from './domains.js';
-import { recordProbe, runAuthProbe } from './mailboxes.js';
+import { recordImapProbe, recordProbe, runAuthProbe, runImapProbe } from './mailboxes.js';
 import { bindDomainSendingIps } from './sendingIps.js';
 
 /**
@@ -290,6 +290,13 @@ export async function runProvisioningJob(jobId: string, opts: RunOptions): Promi
       throw new StepFailure('smtp_auth', `SMTP ${probe.stageFailed ?? 'auth'} failed: ${probe.error ?? 'unknown error'}`, false);
     }
     await logStep(db, jobId, 'smtp_auth', true, `TLS ${probe.tls}${probe.tlsDetail ? ` (${probe.tlsDetail})` : ''}, AUTH ok in ${probe.durationMs}ms`);
+
+    // 9b. IMAP sign-in. Information only: it is stored on the mailbox and never decides whether the mailbox goes active.
+    try {
+      const imap = await runImapProbe(fresh, await reveal(db, fresh.credential_id));
+      await recordImapProbe(db, m.id, imap);
+      if (imap) await logStep(db, jobId, 'imap_auth', imap.auth === 'ok', imap.auth === 'ok' ? `IMAP sign-in ok in ${imap.durationMs}ms` : `IMAP ${imap.stageFailed ?? 'auth'} failed: ${imap.error ?? 'unknown error'} (does not block the mailbox)`);
+    } catch { /* never fails the job */ }
 
     // 10. DNS prerequisites (re-check if stale)
     const stale = !domain.dns_checked_at || Date.now() - new Date(domain.dns_checked_at).getTime() > 30 * 60_000;

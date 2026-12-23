@@ -91,6 +91,28 @@ Things to know:
 - Old counter rows are never read again. Delete them when you like, as the database admin: `DELETE FROM mail_send_counters WHERE day < CURRENT_DATE - 90` (MySQL: `WHERE day < UTC_DATE() - INTERVAL 90 DAY`).
 - To see today's counts: `SELECT email, sent FROM mail_send_counters WHERE day = (now() AT TIME ZONE 'UTC')::date ORDER BY sent DESC` (MySQL: `WHERE day = UTC_DATE()`).
 
+The panel reads these counters for its sending volume views (per mailbox up to 90 days back, and the table of all mailboxes for 7, 14 or 30 days), one query per mail server. If you delete rows younger than 90 days, those days show as zero. When the database cannot be reached the panel says so and shows no numbers.
+
+## Forwarding a mailbox to another address
+
+A mailbox can forward a copy of every incoming message to one other address. The mailbox always keeps its own copy. No mail server setting is needed: Postfix already reads `mail_aliases` (`virtual_alias_maps`, `conf/pgsql-aliases.cf` or `conf/mysql-aliases.cf`; both engines use the same query and behave the same).
+
+- The panel writes one row per forwarding mailbox: `source = alice@example.com`, `destination = 'alice@example.com, archive@other.example'`, `active = true`. The mailbox's own address comes first, which is what keeps its own copy.
+- Turning forwarding off sets `active = false`. The row stays, because the panel's database role has no `DELETE`.
+- An **active** row for a mailbox whose destination does not contain the mailbox's own address is treated as written by hand. The panel refuses to change it and says so. Set it to `active = false` yourself if the panel should manage that address.
+- The panel does not allow chains (forwarding to a mailbox that itself forwards) and accepts one address only.
+- Forwarded copies are not counted against the daily sending limit. The limit counts mail a mailbox submits on port 587, not mail the server passes on.
+- To see every forwarding rule: `SELECT source, destination FROM mail_aliases WHERE active ORDER BY source`.
+
+**SPF and forwarding to an outside address.** The copy is sent on with the original sender unchanged (the envelope sender is not rewritten; there is no SRS). The receiving side therefore checks SPF against the original sender's domain, and this server's IP is not in that domain's SPF record, so **SPF alone will not pass**. What still passes is the original sender's **DKIM** signature, because the message is forwarded unmodified, and DMARC passes through DKIM. In practice:
+
+- mail from senders who sign with DKIM (nearly all large providers) arrives as usual;
+- mail from a sender with SPF only and a strict DMARC policy can be refused or filed as spam by the outside provider. That is a limit of plain forwarding, not a fault of this server;
+- a refused copy bounces to the original sender, like any undeliverable mail (2 day lifetime);
+- forwarding to another mailbox on this same server is delivered locally and is not affected.
+
+Forwarding spam onward hurts the reputation of this server's IPs with the outside provider. Use forwarding for a few monitored mailboxes, not as a way to move all mail elsewhere.
+
 ## Several sending IPs
 
 Each domain sends from a **small fixed pool of IPs** (1 to 4; the default is 1, which is one fixed IP per domain). The panel binds a domain to the active IPs with the fewest domains when its first mailbox is created, and the pool then stays. Inside the pool **every mailbox always leaves through the same IP** (a stable hash of its address), so each mailbox keeps one IP and one HELO name.

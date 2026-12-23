@@ -5,7 +5,7 @@ import { ProviderError } from '../src/lib/errors.js';
 import { overrideAdapterFactory } from '../src/providers/registry.js';
 import type { AdapterContext, CreateMailboxRequest, ProviderAdapter, RemoteMailbox } from '../src/providers/types.js';
 import { runDnsCheck, createDomain } from '../src/services/domains.js';
-import { _setProbeOverrides, importMailboxesCsv, listMailboxes, exportMailboxesCsv, getMailbox } from '../src/services/mailboxes.js';
+import { _setImapProber, _setProbeOverrides, importMailboxesCsv, listMailboxes, exportMailboxesCsv, getMailbox } from '../src/services/mailboxes.js';
 import { createProvider, updateProvider } from '../src/services/providers.js';
 import { requestCreateBatch, requestVerifyBatch, retryJob, runProvisioningJob, getBatch } from '../src/services/provisioning.js';
 import { closeQueues } from '../src/queue/queues.js';
@@ -92,6 +92,33 @@ describe('provisioning workflow', () => {
     expect(steps).toEqual(['validate_domain', 'capacity', 'validate_address', 'provision', 'smtp_config', 'smtp_auth', 'dns']);
     const test = await one(`SELECT * FROM smtp_tests WHERE mailbox_id=$1`, [m.id]);
     expect(test).toMatchObject({ connected: true, tls: 'starttls_ok', auth: 'ok', message_accepted: null });
+  });
+
+  it('checks the IMAP sign-in after creation and stores it, without it deciding whether the mailbox goes active', async () => {
+    const { a, p, d } = await setupProviderAndDomain();
+    await updateProvider(a, p.id, { imapHost: 'imap.test-provider.example', imapPort: 993 });
+    const outcomes = [
+      async () => ({ connected: true, tls: 'implicit' as const, auth: 'ok' as const, stageFailed: null, error: null, durationMs: 7 }),
+      async () => ({ connected: true, tls: 'implicit' as const, auth: 'failed' as const, stageFailed: 'auth' as const, error: 'Sign-in failed: no', durationMs: 7 }),
+      async () => { throw new Error('IMAP check blew up'); },
+    ];
+    const locals = ['ima', 'imb', 'imc'];
+    try {
+      for (const [i, local] of locals.entries()) {
+        _setImapProber(outcomes[i]);
+        const res = await requestCreateBatch(a, { domainId: d.id, mailboxes: [{ localPart: local }] });
+        const [job] = await jobsOf(res.batchId);
+        expect(await run(job.id), local).toEqual({ outcome: 'succeeded' });
+      }
+    } finally { _setImapProber(null); }
+    const rows = await q(`SELECT local_part, status, sending_status, auth_status, imap_status, last_imap_error, last_error, last_imap_test_at IS NOT NULL AS tested FROM mailboxes ORDER BY local_part`);
+    expect(rows).toEqual([
+      { local_part: 'ima', status: 'active', sending_status: 'enabled', auth_status: 'ok', imap_status: 'ok', last_imap_error: null, last_error: null, tested: true },
+      { local_part: 'imb', status: 'active', sending_status: 'enabled', auth_status: 'ok', imap_status: 'failed', last_imap_error: 'Sign-in failed: no', last_error: null, tested: true },
+      { local_part: 'imc', status: 'active', sending_status: 'enabled', auth_status: 'ok', imap_status: 'failed', last_imap_error: 'IMAP check blew up', last_error: null, tested: true },
+    ]);
+    const steps = (await q(`SELECT j.steps_log FROM provisioning_jobs j JOIN mailboxes m ON m.id=j.mailbox_id WHERE m.local_part='imb'`))[0].steps_log;
+    expect(steps.map((s: any) => [s.step, s.ok]).slice(-3)).toEqual([['smtp_auth', true], ['imap_auth', false], ['dns', true]]);
   });
 
   it('is idempotent: duplicate delivery, duplicate request and retries never duplicate the mailbox', async () => {

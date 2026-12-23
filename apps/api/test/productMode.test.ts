@@ -24,7 +24,7 @@ async function session(mode: 'full' | 'mailboxes') {
 // Endpoints that belong to sending, pilot, go-live/warm-up, suppressions and reputation.
 const HIDDEN = ['/api/v1/campaigns', '/api/golive', '/api/warmup', '/api/suppressions', '/api/reputation', '/api/pilot/report'];
 // The phase-1 flow: domains, DNS, mailboxes, creation, providers, hand-off to tools, settings.
-const KEPT = ['/api/domains', '/api/mailboxes', '/api/provisioning/batches', '/api/providers', '/api/dns-accounts', '/api/tool-accounts', '/api/users'];
+const KEPT = ['/api/domains', '/api/mailboxes', '/api/volume', '/api/provisioning/batches', '/api/providers', '/api/dns-accounts', '/api/tool-accounts', '/api/users'];
 
 describe('PRODUCT_MODE', () => {
   it('mailboxes: hides sending, pilot, warm-up, suppressions and reputation; keeps the mailbox flow', async () => {

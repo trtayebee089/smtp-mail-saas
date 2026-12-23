@@ -13,6 +13,7 @@ const openId = ref<string | null>(null);
 const adding = ref(false);
 const importing = ref(false);
 const sending = ref(false);
+const forwarding = ref(false);
 const pwExport = ref<null | 'instantly' | 'smartlead'>(null);
 const { run, busy } = useAction();
 usePageEnter(root);
@@ -79,6 +80,7 @@ function bulkEnter(el: Element, done: () => void) { gsap.fromTo(el, { autoAlpha:
           <button class="btn sm" :disabled="busy" @click="bulk('verify', 'Verification queued')"><Icon name="shield" />Full verify</button>
           <button class="btn sm" :disabled="busy" @click="bulk('pause', 'Paused')"><Icon name="pause" />Pause</button>
           <button class="btn sm" :disabled="busy" @click="bulk('resume', 'Resumed')"><Icon name="play" />Resume</button>
+          <button v-if="can('admin')" class="btn sm" :disabled="busy" @click="forwarding = true"><Icon name="mail" />Set forwarding</button>
           <button v-if="can('admin')" class="btn sm danger" :disabled="busy" @click="bulk('disable', 'Disabled')">Disable</button>
           <button class="btn sm ghost" @click="selected = new Set()">Clear</button>
         </div>
@@ -95,7 +97,7 @@ function bulkEnter(el: Element, done: () => void) { gsap.fromTo(el, { autoAlpha:
           <tbody ref="body">
             <tr v-for="m in items" :key="m.id" :class="['clickable', selected.has(m.id) ? 'selected' : '']" @click="openId = m.id">
               <td @click.stop><input type="checkbox" :checked="selected.has(m.id)" @change="selected = toggleIn(selected, m.id)"></td>
-              <td class="nowrap"><div class="mono" style="font-weight: 600">{{ m.email }}</div><div class="muted small">{{ m.provider_name }} {{ m.external_id ? `· #${m.external_id}` : '' }}</div></td>
+              <td class="nowrap"><div class="mono" style="font-weight: 600">{{ m.email }}<span v-if="m.imap_status === 'failed'" class="imap-warn" title="IMAP sign-in failed" aria-label="IMAP sign-in failed"><Icon name="alert" :size="14" /></span></div><div class="muted small">{{ m.provider_name }} {{ m.external_id ? `· #${m.external_id}` : '' }}</div></td>
               <td><Pill :value="m.status" /></td>
               <td><Pill :value="m.auth_status" /></td>
               <td><Pill :value="m.sending_status" /></td>
@@ -116,6 +118,7 @@ function bulkEnter(el: Element, done: () => void) { gsap.fromTo(el, { autoAlpha:
     <MailboxesRegisterMailbox :open="adding" :providers="providers.data.value ?? []" @close="adding = false" @done="adding = false; list.reload()" />
     <MailboxesPasswordExport v-if="pwExport" :format="pwExport" :scope="pwScope" :scope-label="pwScopeLabel" @close="pwExport = null" />
     <MailboxesImportMailboxes :open="importing" :providers="providers.data.value ?? []" @close="importing = false" @done="list.reload()" />
+    <MailboxesBulkForwarding v-if="forwarding" :ids="[...selected]" @close="forwarding = false" @done="list.reload()" />
     <MailboxesMailboxDrawer :id="openId" @close="openId = null" @changed="list.reload()" />
   </div>
 </template>

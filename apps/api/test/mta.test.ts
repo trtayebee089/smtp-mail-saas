@@ -10,6 +10,7 @@ import { Redis } from 'ioredis';
 // @ts-expect-error mailauth ships no type declarations for this entry point
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js';
 import { closePool, getPool, one, q } from '../src/db/pool.js';
+import { probeImap } from '../src/lib/imapProbe.js';
 import { probeSmtp } from '../src/lib/smtpProbe.js';
 import { reveal } from '../src/lib/vault.js';
 import type { DovecotSqlAdapter } from '../src/providers/dovecotSql.js';
@@ -18,7 +19,7 @@ import { closeQueues } from '../src/queue/queues.js';
 import { createDkimKey, exportOpenDkim } from '../src/services/dkim.js';
 import { createDomain } from '../src/services/domains.js';
 import { runServerCheck } from '../src/services/mailServer.js';
-import { _setProbeOverrides } from '../src/services/mailboxes.js';
+import { _setProbeOverrides, recordImapProbe, runImapProbe, setMailboxForwarding } from '../src/services/mailboxes.js';
 import { createProvider, setProviderSecret } from '../src/services/providers.js';
 import { requestCreateBatch, runProvisioningJob } from '../src/services/provisioning.js';
 import { addSendingIp, setDomainSendingIps, setSendingIpPaused } from '../src/services/sendingIps.js';
@@ -29,11 +30,11 @@ import { actorFor, healthyDns, resetDb } from './helpers.js';
  *   docker compose -p mailinfra --profile mta up -d --build
  * Panel provisioning → mail-server DB → Dovecot login (BLF-CRYPT) → submission → LMTP delivery → IMAP,
  * DKIM signing with the vault key (outbound is relayed to GreenMail in dev), the per-mailbox daily sending limit
- * enforced by the server's policy service, and the deployment checks.
+ * enforced by the server's policy service, forwarding through mail_aliases, and the deployment checks.
  * The same server reading MySQL instead of PostgreSQL is checked by infra/mailserver/check-mysql.mjs.
  * Skipped when the container is not running.
  */
-const MTA = { host: '127.0.0.1', mx: 12525, submission: 12587, imap: 12993, hostname: 'mx.mailinfra.test' };
+const MTA = { host: '127.0.0.1', mx: 12525, submission: 12587, imap: 12993, imapStartTls: 12143, hostname: 'mx.mailinfra.test' };
 const GM = { host: '127.0.0.1', port: 13143 };
 const MAIL_DB = 'postgres://mailinfra:mailinfra_dev@127.0.0.1:54329/mailserver_dev';
 const up = (port: number) => new Promise<boolean>((r) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
@@ -94,6 +95,7 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     // The dev transports ip1/ip2 are shared by every run: never leave one paused behind.
     await mailDb.query(`UPDATE mail_transport_state SET paused=false WHERE transport IN ('ip1','ip2')`).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_send_counters WHERE email LIKE $1`, [`%@${DOMAIN}`]).catch(() => undefined);
+    await mailDb.query(`DELETE FROM mail_aliases WHERE source LIKE $1`, [`%@${DOMAIN}`]).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_users WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.query(`DELETE FROM mail_domains WHERE domain=$1`, [DOMAIN]).catch(() => undefined);
     await mailDb.end();
@@ -109,7 +111,7 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     for (const j of await q(`SELECT id FROM provisioning_jobs WHERE batch_id=$1`, [res.batchId])) {
       await runProvisioningJob(j.id, { finalAttempt: false, dnsLookups: [healthyDns(DOMAIN)] });
     }
-    const boxes = await q(`SELECT email, status, credential_id FROM mailboxes WHERE domain_id=$1 ORDER BY email`, [domainId]);
+    const boxes = await q(`SELECT email, status, credential_id, imap_status, last_imap_error FROM mailboxes WHERE domain_id=$1 ORDER BY email`, [domainId]);
     expect(boxes.map((b) => [b.email, b.status])).toEqual([[`alice@${DOMAIN}`, 'active'], [`bob@${DOMAIN}`, 'active']]);
     for (const b of boxes) pw[b.email.split('@')[0]] = await reveal(getPool(), b.credential_id);
 
@@ -117,6 +119,28 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     expect(rows).toHaveLength(2);
     expect(rows[0].password_hash).toMatch(/^\{BLF-CRYPT\}\$2y\$12\$/); // the real Dovecot accepted this hash above
     expect(JSON.stringify(rows)).not.toContain(pw.alice);
+
+    // The IMAP sign-in check ran after creation against the real Dovecot. The container's port 993 is published as
+    // 12993, which the probe treats as implicit TLS like 993 itself.
+    expect(boxes.map((b) => b.imap_status)).toEqual(['ok', 'ok']);
+    expect(boxes[0].last_imap_error).toBeNull();
+  }, 120000);
+
+  it('IMAP sign-in check against the real Dovecot: STARTTLS, sign in, sign out; stored on the mailbox', async () => {
+    // Port 143 of the container (published as 12143) offers STARTTLS. Only the IMAP check runs here (no SMTP AUTH).
+    await q(`UPDATE mailboxes SET imap_port=$2 WHERE domain_id=$1`, [domainId, MTA.imapStartTls]);
+    const load = (local: string) => one(`SELECT m.*, p.connect_timeout_ms, p.auth_timeout_ms FROM mailboxes m JOIN providers p ON p.id=m.provider_id WHERE m.email=$1`, [`${local}@${DOMAIN}`]);
+    const alice = await load('alice');
+    const r = await runImapProbe(alice, pw.alice);
+    expect(r).toMatchObject({ connected: true, tls: 'starttls', auth: 'ok', stageFailed: null, error: null });
+    await recordImapProbe(getPool(), alice.id, r);
+    expect(await one(`SELECT imap_status, last_imap_error FROM mailboxes WHERE id=$1`, [alice.id])).toEqual({ imap_status: 'ok', last_imap_error: null });
+    // In production nothing changes for this server: TLS is there, so the password may be sent.
+    const strict = await probeImap({ host: MTA.host, port: MTA.imapStartTls, username: `bob@${DOMAIN}`, password: pw.bob, connectTimeoutMs: 5000, authTimeoutMs: 30000, requireTls: true, allowInvalidCerts: true });
+    expect(strict).toMatchObject({ tls: 'starttls', auth: 'ok', stageFailed: null });
+    // The dev certificate is self-signed: without the test override the check stops at TLS and sends no password.
+    const untrusted = await probeImap({ host: MTA.host, port: MTA.imapStartTls, username: `bob@${DOMAIN}`, password: pw.bob, connectTimeoutMs: 5000, authTimeoutMs: 30000, requireTls: true });
+    expect(untrusted).toMatchObject({ connected: true, tls: 'starttls', auth: 'not_attempted', stageFailed: 'tls' });
   });
 
   it('refuses a wrong password and a deactivated mailbox', async () => {
@@ -322,6 +346,72 @@ describe.skipIf(!mtaUp)('own mail server end to end (Postfix + Dovecot + OpenDKI
     expect(after).toEqual({ password_hash: before, daily_limit: 15 });
     await adapter.setMailboxDailyLimit(`bob@${DOMAIN}`, null);
     bobBox.close(); aliceBox.close();
+  }, 240000);
+
+  it('forwards a copy to the forwarding address while the mailbox keeps its own copy, and reports the sending history', async () => {
+    const admin = actorFor(orgId, 'admin');
+    const aliceId = (await one<{ id: string }>(`SELECT id FROM mailboxes WHERE email=$1`, [`alice@${DOMAIN}`]))!.id;
+    // One kept-open connection (one AUTH), with the same wait as the limit test when the AUTH allowance is used up.
+    const bobBox = nodemailer.createTransport({
+      host: MTA.host, port: MTA.submission, secure: false, requireTLS: true, name: 'client.mailinfra.test', pool: true, maxConnections: 1,
+      auth: { user: `bob@${DOMAIN}`, pass: pw.bob }, tls: { rejectUnauthorized: false },
+    });
+    const toAlice = async (subject: string) => {
+      const once = () => bobBox.sendMail({ from: `bob@${DOMAIN}`, to: `alice@${DOMAIN}`, subject, text: 'Forwarding check' }).then(() => null, (e) => e);
+      let e = await once();
+      if (e && /too many AUTH/i.test(String(e.message))) { await sleep(62000); e = await once(); }
+      expect(e, subject).toBeNull();
+    };
+    const inbox = async (who: 'alice' | 'bob', subject: string, timeoutMs = 20000) => {
+      const c = new ImapFlow({ host: MTA.host, port: MTA.imap, secure: true, tls: { rejectUnauthorized: false }, auth: { user: `${who}@${DOMAIN}`, pass: pw[who] }, logger: false });
+      await c.connect();
+      return fetchRaw(c, subject, timeoutMs).finally(() => c.logout().catch(() => undefined));
+    };
+    const outside = async (rcpt: string, subject: string, timeoutMs = 20000) => {
+      const gm = new ImapFlow({ ...GM, secure: false, auth: { user: rcpt, pass: 'x' }, logger: false });
+      await gm.connect();
+      return fetchRaw(gm, subject, timeoutMs).finally(() => gm.logout().catch(() => undefined));
+    };
+    const alias = async () => (await mailDb.query(`SELECT destination, active FROM mail_aliases WHERE source=$1`, [`alice@${DOMAIN}`])).rows[0] ?? null;
+
+    try {
+      // 1. To another mailbox on the same server: the row the panel writes is "alice, bob", and both get the message.
+      expect((await setMailboxForwarding(admin, aliceId, `bob@${DOMAIN}`)).forward_to).toBe(`bob@${DOMAIN}`);
+      expect(await alias()).toEqual({ destination: `alice@${DOMAIN}, bob@${DOMAIN}`, active: true });
+      await toAlice(`forward ${run} local`);
+      expect(await inbox('alice', `forward ${run} local`), 'the mailbox keeps its own copy').toContain('Forwarding check');
+      expect(await inbox('bob', `forward ${run} local`), 'the copy arrives at the forwarding address').toContain('Forwarding check');
+
+      // 2. To an outside address (relayed to GreenMail in dev): the original sender is kept, nothing is rewritten.
+      const rcpt = `fwd-${run}@outside.test`;
+      await setMailboxForwarding(admin, aliceId, rcpt);
+      await toAlice(`forward ${run} outside`);
+      expect(await inbox('alice', `forward ${run} outside`)).toBeTruthy();
+      const copy = await outside(rcpt, `forward ${run} outside`);
+      expect(copy, 'the copy did not arrive outside').toBeTruthy();
+      expect(copy).toMatch(new RegExp(`^From: bob@${DOMAIN.replace(/\./g, '\\.')}`, 'm'));
+
+      // 3. Off: the row is switched off, the mailbox still gets its mail, nothing more leaves.
+      expect((await setMailboxForwarding(admin, aliceId, null)).forward_to).toBeNull();
+      expect((await alias()).active).toBe(false);
+      await toAlice(`forward ${run} off`);
+      expect(await inbox('alice', `forward ${run} off`)).toBeTruthy();
+      expect(await outside(rcpt, `forward ${run} off`, 4000)).toBeNull();
+    } finally {
+      bobBox.close();
+      await mailDb.query(`UPDATE mail_aliases SET active=false WHERE source=$1`, [`alice@${DOMAIN}`]).catch(() => undefined);
+    }
+
+    // Sending history: what the server counted per UTC day, read in one query for both mailboxes.
+    const adapter = adapterFor(await loadProvider(providerId, orgId)) as DovecotSqlAdapter;
+    const counted = (await mailDb.query(`SELECT email, to_char(day, 'YYYY-MM-DD') AS day, sent FROM mail_send_counters
+      WHERE email LIKE $1 AND day >= (now() AT TIME ZONE 'UTC')::date - 1 ORDER BY email, day`, [`%@${DOMAIN}`])).rows;
+    const history = await adapter.mailboxSendingHistory([`Alice@${DOMAIN}`, `bob@${DOMAIN}`], 2);
+    expect(history).toEqual(counted);
+    expect(history.filter((h) => h.email === `bob@${DOMAIN}`)).toHaveLength(2); // the limit test moved one of bob's days to yesterday
+    expect(history.find((h) => h.email === `alice@${DOMAIN}`)!.sent).toBeGreaterThan(2);
+    expect((await adapter.mailboxSendingHistory([`bob@${DOMAIN}`], 1)).map((h) => h.email)).toEqual([`bob@${DOMAIN}`]);
+    await adapter.close();
   }, 240000);
 
   it('deployment check: not an open relay, TLS before AUTH, unauthenticated submission refused', async () => {

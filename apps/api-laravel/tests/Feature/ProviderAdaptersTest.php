@@ -408,4 +408,75 @@ class ProviderAdaptersTest extends TestCase
             }
         }
     }
+
+    #[DataProvider('engines')]
+    public function test_dovecot_forwards_a_copy_and_keeps_the_mailbox_copy(string $engine): void
+    {
+        [$a, $pdo] = $this->dovecot($engine);
+        $alias = function (string $source) use ($pdo) {
+            $r = $pdo->query('SELECT destination, active FROM mail_aliases WHERE source = '.$pdo->quote($source))->fetch();
+
+            return $r ? [$r['destination'], (bool) $r['active']] : null;
+        };
+        $a->createMailbox(['email' => 'a@fwd.example', 'firstName' => 'A', 'lastName' => 'B', 'password' => 'Pw-aaaaaaaa-1']);
+
+        $a->setMailboxForward('A@Fwd.example', 'Boss@Elsewhere.example');
+        $this->assertSame(['a@fwd.example, boss@elsewhere.example', true], $alias('a@fwd.example'));
+        $a->setMailboxForward('a@fwd.example', 'other@elsewhere.example');          // a change replaces the address
+        $this->assertSame(['a@fwd.example, other@elsewhere.example', true], $alias('a@fwd.example'));
+        $this->assertSame(1, (int) $pdo->query('SELECT count(*) AS n FROM mail_aliases')->fetch()['n']);
+        $a->setMailboxForward('a@fwd.example', null);                               // off: the row is switched off, not deleted
+        $this->assertSame(['a@fwd.example, other@elsewhere.example', false], $alias('a@fwd.example'));
+        $a->setMailboxForward('a@fwd.example', null);                               // again: nothing to do
+        $a->setMailboxForward('never@fwd.example', null);
+        $this->assertNull($alias('never@fwd.example'));
+        $a->setMailboxForward('a@fwd.example', 'boss@elsewhere.example');           // and on again
+        $this->assertSame(['a@fwd.example, boss@elsewhere.example', true], $alias('a@fwd.example'));
+
+        // An active alias somebody wrote by hand (it does not deliver to the mailbox itself) is never touched.
+        $pdo->exec("INSERT INTO mail_aliases (source, destination) VALUES ('hand@fwd.example', 'someone@else.example')");
+        foreach (['boss@elsewhere.example', null] as $to) {
+            try {
+                $a->setMailboxForward('hand@fwd.example', $to);
+                $this->fail('Expected a refusal');
+            } catch (ProviderError $e) {
+                $this->assertTrue($e->permanent);
+                $this->assertStringContainsString('its own forwarding rule', $e->getMessage());
+            }
+        }
+        $this->assertSame(['someone@else.example', true], $alias('hand@fwd.example'));
+        // Once it is switched off by hand, the address can be used.
+        $pdo->exec("UPDATE mail_aliases SET active = false WHERE source = 'hand@fwd.example'");
+        $a->setMailboxForward('hand@fwd.example', 'boss@elsewhere.example');
+        $this->assertSame(['hand@fwd.example, boss@elsewhere.example', true], $alias('hand@fwd.example'));
+
+        foreach (['x@y.example, z@y.example', 'x y@y.example', "x@y.example\nz", '', 'a@fwd.example'] as $bad) {
+            try {
+                $a->setMailboxForward('a@fwd.example', $bad);
+                $this->fail("Expected a refusal for \"$bad\"");
+            } catch (ProviderError $e) {
+                $this->assertTrue($e->permanent);
+            }
+        }
+        $this->assertSame(['a@fwd.example, boss@elsewhere.example', true], $alias('a@fwd.example'));
+    }
+
+    #[DataProvider('engines')]
+    public function test_dovecot_reports_the_sending_history_of_many_mailboxes_in_one_query(string $engine): void
+    {
+        [$a, $pdo] = $this->dovecot($engine);
+        $day = fn (int $ago) => gmdate('Y-m-d', time() - $ago * 86400);
+        $pdo->exec("INSERT INTO mail_send_counters (email, day, sent) VALUES
+            ('a@hist.example', '{$day(0)}', 4), ('a@hist.example', '{$day(2)}', 6), ('a@hist.example', '{$day(7)}', 9),
+            ('b@hist.example', '{$day(1)}', 1), ('c@hist.example', '{$day(0)}', 8)");
+
+        $this->assertSame([
+            ['email' => 'a@hist.example', 'day' => $day(2), 'sent' => 6], ['email' => 'a@hist.example', 'day' => $day(0), 'sent' => 4],
+            ['email' => 'b@hist.example', 'day' => $day(1), 'sent' => 1],
+        ], $a->mailboxSendingHistory(['A@Hist.example', 'b@hist.example', 'nobody@hist.example'], 7));
+        $this->assertSame([['email' => 'a@hist.example', 'day' => $day(0), 'sent' => 4]], $a->mailboxSendingHistory(['a@hist.example'], 1));
+        $this->assertCount(3, $a->mailboxSendingHistory(['a@hist.example'], 8));
+        $this->assertSame([], $a->mailboxSendingHistory([], 7));
+        $this->assertSame([], $a->mailboxSendingHistory(["x' OR '1'='1"], 7));
+    }
 }

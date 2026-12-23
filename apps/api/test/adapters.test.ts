@@ -131,4 +131,60 @@ describe('Dovecot SQL adapter (against a real Postgres mail-server schema)', () 
     expect(await state()).toEqual([{ transport: 'ip1', paused: false }]);
     await c.end();
   });
+
+  it('reads the sending history of many mailboxes in one query, lower case, within the day window', async () => {
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    try {
+      await c.query(`DELETE FROM mail_send_counters WHERE email LIKE '%@history.example'`);
+      await c.query(`INSERT INTO mail_send_counters (email, day, sent) VALUES
+        ('a@history.example', (now() AT TIME ZONE 'UTC')::date, 3), ('a@history.example', (now() AT TIME ZONE 'UTC')::date - 6, 2),
+        ('a@history.example', (now() AT TIME ZONE 'UTC')::date - 7, 8), ('b@history.example', (now() AT TIME ZONE 'UTC')::date - 1, 5),
+        ('c@history.example', (now() AT TIME ZONE 'UTC')::date, 77)`);
+      const day = (back: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) - back * 86400_000).toISOString().slice(0, 10);
+      // Seven days including today: the row of seven days ago is outside; c was not asked for.
+      expect(await adapter.mailboxSendingHistory(['A@History.example', 'b@history.example', 'nobody@history.example'], 7)).toEqual([
+        { email: 'a@history.example', day: day(6), sent: 2 }, { email: 'a@history.example', day: day(0), sent: 3 },
+        { email: 'b@history.example', day: day(1), sent: 5 },
+      ]);
+      expect(await adapter.mailboxSendingHistory(['a@history.example'], 1)).toEqual([{ email: 'a@history.example', day: day(0), sent: 3 }]);
+      expect(await adapter.mailboxSendingHistory([], 7)).toEqual([]);
+      await expect(adapter.mailboxSendingHistory(['a@history.example'], 0)).rejects.toThrow(/number of days/);
+    } finally { await c.end(); }
+  });
+
+  it('sets and clears forwarding through mail_aliases, keeps the own copy, and leaves hand-written aliases alone', async () => {
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    const alias = async (s: string) => (await c.query(`SELECT destination, active FROM mail_aliases WHERE source=$1`, [s])).rows[0] ?? null;
+    try {
+      await c.query(`DELETE FROM mail_aliases WHERE source LIKE '%@fwd.example'`);
+      await adapter.setMailboxForward('Kim@Fwd.example', ' Archive@Outside.example ');
+      expect(await alias('kim@fwd.example')).toEqual({ destination: 'kim@fwd.example, archive@outside.example', active: true });
+      await adapter.setMailboxForward('kim@fwd.example', 'other@outside.example'); // replaces, never a second row
+      expect(await alias('kim@fwd.example')).toEqual({ destination: 'kim@fwd.example, other@outside.example', active: true });
+      await adapter.setMailboxForward('kim@fwd.example', null);
+      expect(await alias('kim@fwd.example')).toEqual({ destination: 'kim@fwd.example, other@outside.example', active: false });
+      await adapter.setMailboxForward('kim@fwd.example', 'again@outside.example'); // an inactive row is reused
+      expect(await alias('kim@fwd.example')).toEqual({ destination: 'kim@fwd.example, again@outside.example', active: true });
+      await adapter.setMailboxForward('nobody@fwd.example', null); // nothing to clear: no row is created
+      expect(await alias('nobody@fwd.example')).toBeNull();
+
+      // An active alias that does not deliver to the mailbox itself was written by hand: refused, unchanged.
+      await c.query(`INSERT INTO mail_aliases (source, destination) VALUES ('lee@fwd.example', 'boss@outside.example')`);
+      for (const v of ['x@outside.example', null]) {
+        const err = await adapter.setMailboxForward('lee@fwd.example', v).catch((e) => e);
+        expect(err).toBeInstanceOf(ProviderError);
+        expect(err.permanent).toBe(true);
+        expect(err.message).toMatch(/already has its own forwarding rule/);
+      }
+      expect(await alias('lee@fwd.example')).toEqual({ destination: 'boss@outside.example', active: true });
+
+      // The destination is a comma-separated list: an address may never add entries to it.
+      for (const bad of ['a@b.example, evil@outside.example', 'a@b.example\nevil@outside.example', 'no-at-sign', 'kim@fwd.example']) {
+        await expect(adapter.setMailboxForward('kim@fwd.example', bad), bad).rejects.toBeInstanceOf(ProviderError);
+      }
+      expect(await alias('kim@fwd.example')).toEqual({ destination: 'kim@fwd.example, again@outside.example', active: true });
+    } finally { await c.end(); }
+  });
 });

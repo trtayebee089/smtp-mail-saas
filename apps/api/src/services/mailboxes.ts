@@ -3,7 +3,10 @@ import { stringify } from 'csv-stringify/sync';
 import { config } from '../config.js';
 import { getPool, one, q, withTx, type Db } from '../db/pool.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
+import { adapterFor } from '../providers/registry.js';
+import type { ProviderAdapter, ProviderRow } from '../providers/types.js';
 import { orderBy, Where } from '../lib/paging.js';
+import { isImplicitTlsPort, probeImap, type ImapProbeInput, type ImapProbeResult } from '../lib/imapProbe.js';
 import { probeSmtp, type ProbeResult } from '../lib/smtpProbe.js';
 import { validateDomain, validateMailboxAddress, validateSmtpEndpoint } from '../lib/validation.js';
 import { replaceSecret, reveal, storeSecret } from '../lib/vault.js';
@@ -20,6 +23,7 @@ const PUBLIC_COLS = `
   m.imap_host, m.imap_port, m.status, m.auth_status, m.sending_status, m.daily_limit,
   CASE WHEN m.sent_today_date = (now() AT TIME ZONE 'utc')::date THEN m.sent_today ELSE 0 END AS sent_today,
   m.last_test_at, m.last_success_test_at, m.last_error, m.paused_reason, m.created_at, m.updated_at,
+  m.forward_to, m.imap_status, m.last_imap_test_at, m.last_imap_error,
   d.name AS domain_name, p.name AS provider_name, p.kind AS provider_kind`;
 const FROM = `FROM mailboxes m JOIN domains d ON d.id = m.domain_id JOIN providers p ON p.id = m.provider_id`;
 
@@ -37,6 +41,9 @@ function filterWhere(orgId: string, f: Partial<MailboxFilters>) {
   if (f.authStatus) w.add('m.auth_status = ?::auth_state', f.authStatus);
   return w;
 }
+
+/** The same search and domain filter as the mailbox list, for other lists of mailboxes (sending volume). */
+export const mailboxWhere = filterWhere;
 
 export async function listMailboxes(orgId: string, f: MailboxFilters) {
   const w = filterWhere(orgId, f);
@@ -341,7 +348,7 @@ export async function exportMailboxesCsv(orgId: string, f: Partial<MailboxFilter
   if (f.ids?.length) w.add('m.id = ANY(?)', f.ids);
   const rows = await q(`SELECT ${PUBLIC_COLS} ${FROM} ${w.sql} ORDER BY d.name, m.email`, w.params);
   const columns = ['email', 'domain_name', 'provider_name', 'provider_kind', 'external_id', 'smtp_host', 'smtp_port', 'smtp_security', 'smtp_username',
-    'imap_host', 'imap_port', 'status', 'auth_status', 'sending_status', 'daily_limit', 'sent_today', 'last_success_test_at', 'last_error', 'created_at'];
+    'imap_host', 'imap_port', 'status', 'auth_status', 'sending_status', 'daily_limit', 'sent_today', 'last_success_test_at', 'last_error', 'created_at', 'forward_to', 'imap_status'];
   // Credentials are deliberately not exported. Pushing credentials to a sequencer is a separate, audited M2 feature.
   return stringify(rows.map((r) => ({ ...r, last_success_test_at: r.last_success_test_at?.toISOString?.() ?? '', created_at: r.created_at?.toISOString?.() ?? '' })), { header: true, columns });
 }
@@ -382,8 +389,49 @@ export async function runAuthProbe(m: any, password: string, send?: { to: string
   });
 }
 
+/** Test hook: replace the IMAP sign-in check (null = the real one). */
+let imapProber: ((input: ImapProbeInput) => Promise<ImapProbeResult>) | null = null;
+export function _setImapProber(f: typeof imapProber) { imapProber = f; }
+
+/**
+ * IMAP sign-in check for a mailbox row loaded with its mail server's timeouts. Signs in and out; reads no mail.
+ * null = the mailbox has no IMAP host or port. Never throws: any error becomes a failed result.
+ */
+export async function runImapProbe(m: any, password: string): Promise<ImapProbeResult | null> {
+  if (!m.imap_host || !m.imap_port) return null;
+  const started = Date.now();
+  try {
+    return await (imapProber ?? probeImap)({
+      host: m.imap_host, port: m.imap_port, username: m.smtp_username || m.email, password,
+      connectTimeoutMs: Math.min(m.connect_timeout_ms ?? config.SMTP_CONNECT_TIMEOUT_MS, 60000),
+      authTimeoutMs: Math.min(m.auth_timeout_ms ?? config.SMTP_AUTH_TIMEOUT_MS, 60000),
+      requireTls: config.isProd,
+      allowInvalidCerts: probeOverrides.allowInvalidCerts ?? (config.SMTP_PROBE_ALLOW_INVALID_CERTS && !config.isProd),
+    });
+  } catch (e) {
+    // The password must never reach an error text, whatever threw.
+    const msg = String((e as Error)?.message ?? e).split(password).join('***').slice(0, 500);
+    return { connected: false, tls: isImplicitTlsPort(m.imap_port) ? 'implicit' : 'none', auth: 'not_attempted', stageFailed: 'connect', error: msg, durationMs: Date.now() - started };
+  }
+}
+
+/**
+ * Stores the IMAP check on the mailbox. Information only: status, sending_status, auth_status and last_error are
+ * not touched. No IMAP endpoint (null) = status unknown, and the time of the last real check is kept.
+ */
+export async function recordImapProbe(db: Db, mailboxId: string, r: ImapProbeResult | null) {
+  if (!r) {
+    await q(`UPDATE mailboxes SET imap_status='unknown', last_imap_error=NULL WHERE id=$1 AND imap_status <> 'unknown'`, [mailboxId], db);
+    return;
+  }
+  const ok = r.auth === 'ok' && !r.stageFailed;
+  await q(`UPDATE mailboxes SET imap_status=$2::auth_state, last_imap_test_at=now(), last_imap_error=$3 WHERE id=$1`,
+    [mailboxId, ok ? 'ok' : 'failed', ok ? null : (r.error ?? 'IMAP sign-in failed').slice(0, 2000)], db);
+}
+
 /**
  * Connection + TLS + authentication test for one mailbox. Updates auth_status and health fields.
+ * The IMAP sign-in is checked too and returned as `imap`; it is information only.
  * Paused/disabled mailboxes keep their status; only their auth data is refreshed.
  */
 export async function testMailbox(actor: Actor, id: string, opts: { sendTo?: string } = {}) {
@@ -398,6 +446,7 @@ export async function testMailbox(actor: Actor, id: string, opts: { sendTo?: str
   if (!m.credential_id) throw badRequest('Mailbox has no stored credential');
   const password = await reveal(db, m.credential_id);
   const r = await runAuthProbe(m, password, opts.sendTo ? { to: opts.sendTo.trim().toLowerCase() } : undefined);
+  const imap = await runImapProbe(m, password);
   const kind = opts.sendTo ? 'send' : 'auth';
   await withTx(async (tx) => {
     await recordProbe(tx, id, kind, r, opts.sendTo ?? null);
@@ -416,7 +465,76 @@ export async function testMailbox(actor: Actor, id: string, opts: { sendTo?: str
       [id, r.auth === 'ok' ? 'ok' : r.auth === 'not_attempted' ? 'unknown' : 'failed', ok, r.error],
       tx,
     );
+    await recordImapProbe(tx, id, imap);
     if (opts.sendTo) await audit(actor, 'mailbox.test_send', { type: 'mailbox', id }, { recipient: opts.sendTo, accepted: r.messageAccepted }, tx);
   });
-  return r;
+  return { ...r, imap };
+}
+
+// ---------------- Forwarding ----------------
+
+const FORWARD_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+
+/** null / empty = turn forwarding off; otherwise the trimmed, lower-cased address. Throws 400 on anything else. */
+function normalizeForwardTo(v: string | null | undefined): string | null {
+  if (v == null) return null;
+  const s = String(v).trim().toLowerCase();
+  if (!s) return null;
+  if (s.length > 254 || !FORWARD_EMAIL.test(s) || s.includes('..')) throw badRequest('Enter a valid email address to forward to.');
+  return s;
+}
+
+type AdapterCache = Map<string, ProviderAdapter>;
+
+/**
+ * One mailbox: checks, then the mail server (strict), then our own row. If the mail server cannot be written,
+ * nothing is saved, so the panel never shows a forwarding address the mail server does not apply.
+ */
+async function applyForwarding(actor: Actor, id: string, target: string | null, adapters: AdapterCache) {
+  const db = getPool();
+  const m = await one<{ id: string; email: string; provider_id: string }>(`SELECT id, email, provider_id FROM mailboxes WHERE id=$1 AND org_id=$2`, [id, actor.orgId], db);
+  if (!m) throw notFound('Mailbox');
+  if (target && target === m.email.toLowerCase()) throw badRequest('A mailbox cannot forward to its own address.');
+  if (target) {
+    const chained = await one(`SELECT 1 FROM mailboxes WHERE org_id=$1 AND lower(email)=$2 AND forward_to IS NOT NULL`, [actor.orgId, target], db);
+    if (chained) throw badRequest('That mailbox forwards its own mail. Choose an address that does not forward.');
+  }
+  let adapter = adapters.get(m.provider_id);
+  if (!adapter) {
+    const provider = await one<ProviderRow>(`SELECT * FROM providers WHERE id=$1`, [m.provider_id], db);
+    adapter = adapterFor(provider!, db);
+    adapters.set(m.provider_id, adapter);
+  }
+  if (!adapter.setMailboxForward) throw badRequest('Forwarding is not available for this mailbox.');
+  await adapter.setMailboxForward(m.email, target);
+  await q(`UPDATE mailboxes SET forward_to=$2, updated_at=now() WHERE id=$1`, [id, target], db);
+  await audit(actor, target ? 'mailbox.forwarding_set' : 'mailbox.forwarding_cleared', { type: 'mailbox', id }, target ? { forwardTo: target } : {}, db);
+  return m;
+}
+
+const closeAdapters = async (adapters: AdapterCache) => { for (const a of adapters.values()) await a.close?.().catch(() => undefined); };
+
+/** Forward a copy of every incoming message of this mailbox to one address, or stop (null). The mailbox keeps its copy. */
+export async function setMailboxForwarding(actor: Actor, id: string, forwardTo: string | null) {
+  const target = normalizeForwardTo(forwardTo);
+  const adapters: AdapterCache = new Map();
+  try { await applyForwarding(actor, id, target, adapters); } finally { await closeAdapters(adapters); }
+  return getMailbox(actor.orgId, id);
+}
+
+/** The same for many mailboxes. Each one is handled on its own: a failure is reported and the rest carry on. */
+export async function setMailboxesForwarding(actor: Actor, ids: string[], forwardTo: string | null) {
+  const target = normalizeForwardTo(forwardTo);
+  const unique = [...new Set(ids)];
+  const emails = new Map((await q<{ id: string; email: string }>(`SELECT id, email FROM mailboxes WHERE org_id=$1 AND id = ANY($2::uuid[])`, [actor.orgId, unique])).map((r) => [r.id, r.email]));
+  const adapters: AdapterCache = new Map();
+  let updated = 0;
+  const failed: Array<{ id: string; email: string; error: string }> = [];
+  try {
+    for (const id of unique) {
+      try { await applyForwarding(actor, id, target, adapters); updated++; }
+      catch (e) { failed.push({ id, email: emails.get(id) ?? '', error: (e as Error).message }); }
+    }
+  } finally { await closeAdapters(adapters); }
+  return { updated, failed };
 }

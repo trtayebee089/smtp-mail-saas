@@ -174,6 +174,52 @@ class MailboxController extends Controller
         return Mailboxes::testMailbox($this->actor($request), $id, ['sendTo' => $b['recipient']]);
     }
 
+    /** What the mail server counted for this mailbox per UTC day. */
+    public function volume(Request $request, string $id): array
+    {
+        $id = $this->uuid($id);
+        $q = Validator::make($request->query(), ['days' => 'sometimes|integer|min:1|max:90'])->validate();
+
+        return Mailboxes::mailboxVolume($this->actor($request)->orgId, $id, (int) ($q['days'] ?? 14));
+    }
+
+    /** Mailboxes × days, with the search, domain filter and paging of the mailbox list. */
+    public function volumeOverview(Request $request): array
+    {
+        $q = Validator::make($request->query(), [
+            'days' => 'sometimes|integer|in:7,14,30', 'page' => 'sometimes|integer|min:1', 'pageSize' => 'sometimes|integer|min:1|max:200',
+            'search' => 'sometimes|nullable|string|max:200', 'domainId' => 'sometimes|nullable|uuid',
+        ])->validate();
+
+        return Mailboxes::volumeOverview($this->actor($request)->orgId, [
+            'days' => (int) ($q['days'] ?? 7), 'page' => (int) ($q['page'] ?? 1), 'pageSize' => (int) ($q['pageSize'] ?? 50),
+            'search' => $q['search'] ?? null, 'domainId' => $q['domainId'] ?? null,
+        ]);
+    }
+
+    /** Forward a copy of incoming mail to one address (null = off). */
+    public function forwarding(Request $request, string $id): array
+    {
+        $id = $this->uuid($id);
+        $b = $this->body($request, ['forwardTo' => ['present', 'nullable', 'string', 'max:254']]);
+
+        return Mailboxes::setForwarding($this->actor($request), $id, $b['forwardTo']);
+    }
+
+    public function forwardingBulk(Request $request): array
+    {
+        $b = $this->body($request, [
+            'ids' => 'required|array|list|min:1|max:500', 'ids.*' => 'string', 'forwardTo' => ['present', 'nullable', 'string', 'max:254'],
+        ]);
+        foreach ($b['ids'] as $id) {
+            if (! Str::isUuid($id)) {
+                $this->uuid($id, 'ids');
+            }
+        }
+
+        return Mailboxes::setForwardingBulk($this->actor($request), $b['ids'], $b['forwardTo']);
+    }
+
     public function testRecipients()
     {
         return response()->json(array_values(config('mailinfra.authorized_test_recipients')));

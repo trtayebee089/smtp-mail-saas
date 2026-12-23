@@ -319,6 +319,22 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; }
 .hero-icon { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: linear-gradient(135deg, var(--accent), #9b6dff); color: #fff; box-shadow: 0 8px 20px -8px var(--accent); }
 .empty > svg:first-child { box-sizing: content-box; padding: 12px; border-radius: 14px; background: var(--surface-3); color: var(--text-2); }
 
+/* ---------- Sending volume: per-day bars in the mailbox drawer and the mailboxes x days table ---------- */
+.imap-warn { display: inline-flex; vertical-align: -2px; margin-left: 6px; color: var(--warn); }
+.vol-chart { position: relative; display: flex; align-items: flex-end; gap: 4px; height: 110px; margin-top: 18px; border-bottom: 1px solid var(--border); }
+.vol-chart .vol-col { flex: 1; min-width: 4px; height: 100%; display: flex; align-items: flex-end; }
+.vol-chart .vol-bar { width: 100%; min-height: 0; border-radius: 3px 3px 0 0; background: var(--accent); transition: height .3s ease; }
+.vol-chart .vol-bar.at-limit { background: var(--warn); }
+.vol-chart .vol-limit { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--warn); pointer-events: none; }
+.vol-chart .vol-limit span { position: absolute; right: 0; bottom: 2px; font-size: 10.5px; font-weight: 600; color: var(--warn); background: var(--surface); padding: 0 4px; border-radius: 4px; }
+.vol-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.vol-t td.num, .vol-t th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.vol-t td.at-limit { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.vol-t td.na { color: var(--muted); }
+.vol-t .sticky-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.vol-t th.sticky-col { z-index: 2; background: var(--surface-2); }
+.vol-t tbody tr:hover .sticky-col { background: var(--surface-2); }
+
 /* ---------- Small screens: the menu is a drawer opened from the top bar ---------- */
 .menu-btn, .menu-close, .sidebar-backdrop { display: none; }
 @media (max-width: 900px) {

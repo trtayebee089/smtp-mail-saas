@@ -196,7 +196,7 @@ class ProvisioningTest extends TestCase
     {
         Queue::fake();
         $a = $this->actor();
-        $manual = Providers::create($a, ['name' => 'Existing (manual)', 'kind' => 'manual', 'config' => [], 'smtpHost' => '127.0.0.1', 'smtpPort' => 2587, 'smtpSecurity' => 'starttls']);
+        $manual = Providers::create($a, ['name' => 'Existing (manual)', 'kind' => 'manual', 'config' => [], 'smtpHost' => '127.0.0.1', 'smtpPort' => 2587, 'smtpSecurity' => 'starttls', 'imapHost' => '127.0.0.1', 'imapPort' => 993]);
         $d = Domains::create($a, ['name' => self::DOMAIN, 'providerId' => $manual['id'], 'mailboxCapacity' => 10]);
         try {
             Provisioning::requestCreateBatch($a, ['domainId' => $d['id'], 'mailboxes' => [['localPart' => 'x']]]);
@@ -207,6 +207,7 @@ class ProvisioningTest extends TestCase
 
         $dom = self::DOMAIN;
         $this->prober->users["imp1@$dom"] = 'Imported-Pass-1';
+        $this->imapProber->users["imp1@$dom"] = 'Wrong-On-Imap';       // IMAP sign-in fails for imp1: it is recorded and gates nothing
         $csv = "email,password,smtp_port\nimp1@$dom,Imported-Pass-1,2587\nimp2@$dom,Wrong-Pass,2587\nbad address,x,1\nimp1@$dom,dup,1\nzed@unknown-domain.example,x,1";
         $imp = Mailboxes::importMailboxesCsv($a, $csv, ['providerId' => $manual['id']]);
         $this->assertSame(['total' => 5, 'created' => 2, 'duplicate' => 1, 'invalid' => 2], $imp['summary']);
@@ -220,6 +221,15 @@ class ProvisioningTest extends TestCase
             ['email' => "imp1@$dom", 'status' => 'active', 'auth_status' => 'ok'],
             ['email' => "imp2@$dom", 'status' => 'failed', 'auth_status' => 'failed'],
         ], $rows);
+        // imp1 is active although its IMAP sign-in failed; imp2 never got as far as the IMAP check.
+        $this->assertSame(['failed', 'unknown'], DB::table('mailboxes')->orderBy('email')->pluck('imap_status')->all());
+        $this->assertCount(1, $this->imapProber->calls);
+        $steps = json_decode(DB::table('provisioning_jobs as j')->join('mailboxes as m', 'm.id', '=', 'j.mailbox_id')->where('m.email', "imp1@$dom")->value('j.steps_log'), true);
+        $imapStep = collect($steps)->firstWhere('step', 'imap_auth');
+        $this->assertFalse($imapStep['ok']);
+        $this->assertStringContainsString('does not block the mailbox', $imapStep['detail']);
+        $this->assertNotNull(DB::table('mailboxes')->where('email', "imp1@$dom")->value('last_imap_test_at'));
+        $this->assertSame(["imp1@$dom", 993], [$this->imapProber->calls[0]['username'], $this->imapProber->calls[0]['port']]);
         $batch = Provisioning::getBatch($this->orgId, $v['batchId']);
         $this->assertSame([1, 1, 0], [$batch['succeeded'], $batch['failed'], $batch['in_flight']]);
         $this->assertSame(0, FakeProvider::$createCalls);
