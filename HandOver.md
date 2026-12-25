@@ -132,6 +132,25 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-25: log-only blocklists (committed, not pushed)
+
+- Both APIs: the IP blocklist sweep also checks UCEPROTECT levels 2 and 3. A listing is recorded ("logged only") and never pauses the IP, blocks a resume, appears in the pause alert, or fails the go-live blocklist check.
+- Panel: such a listing shows as a warning pill marked "(log only)" on the Reputation page (not viewed in the browser).
+- Files: `apps/api/src/lib/blocklists.ts` (new), `services/reputation.ts`, `services/sendingIps.ts`, `services/readiness.ts`; Laravel `Services/Reputation.php`, `SendingIps.php`, `Readiness.php`; `ReputationChecks.vue`; one new test in each API.
+- Tests: Fastify 179 pass (without `mta.test.ts`), Laravel 294 pass and 1 skipped, typecheck clean.
+- Left: Oliul to say whether SpamCop and PSBL keep pausing an IP.
+
+### 2026-12-25: hosting decision and pilot plan (no code change; committed, not pushed)
+
+- Panel: Hostinger VPS KVM 1 (1 vCPU, 4 GB, 50 GB). Mail server: Hetzner Cloud (CX23 to start), extra sending IPs as floating IPv4s.
+- Hostinger cannot be the mail server: no extra IPs per VPS, and a fixed cap of 5 outgoing emails a minute on every VPS plan.
+- Hetzner: ports 25 and 465 are blocked on new accounts; request the unblock after one month and a paid first invoice. Ask in writing whether cold B2B email is acceptable, and check reverse DNS on floating IPs.
+- Nothing was bought. Prices are in `CLAUDE.md` section 1.
+- Hetzner site check: CX23 $7.09 a month but the Cost-Optimized line was "not available"; CPX22 $20.09, CPX12 $11.59; floating IPv4 $3.50. Details in `CLAUDE.md` section 1.
+- Service domain: `mailvolt.io` (`panel.`, `u.`, `mail1.`); DNS is at Namecheap, records not created yet.
+- Later the same day the hosting Google Doc gained a "Pilot plan and next steps" section (not written by Claude): 100 mailboxes, OVH for sending with AlexHost as second host, panel on Hostinger. It replaces the Hetzner choice. Open conflicts with the project rules: moving a blocklisted IP's mailboxes to a spare, and 80 warm-up emails a day. See `CLAUDE.md` section 1.
+- Oliul then decided: pause a listed IP automatically, manual move to the spare only; warm-up via Instantly only up to 20 a day, server limit 35 a day; 5 IPs on one OVH server, no AlexHost; start with 50 mailboxes on 2 IPs. OVH's docs say port 25 is open by default on a VPS (not in Local Zones) and an additional IPv4 costs €2.00 a month. Nothing ordered.
+
 ### 2026-12-23: IMAP sign-in test, daily volume views, mailbox forwarding (`f0701f1`, pushed)
 
 - **Both APIs:** `POST /api/mailboxes/:id/test` gains an `imap` result; new `GET /api/mailboxes/:id/volume`, `GET /api/volume`, `PUT /api/mailboxes/:id/forwarding`, `POST /api/mailboxes/forwarding` (admin). New mailbox columns `forward_to`, `imap_status`, `last_imap_test_at`, `last_imap_error` (Fastify migration `012`, Laravel `2026_12_23_000010`; both applied to the dev databases).

@@ -207,6 +207,25 @@ class SendingIpsTest extends MailOpsTestCase
         $this->assertSame([], SendingIps::pausedSendingIps($this->orgId));
     }
 
+    public function test_records_a_uceprotect_level_2_or_3_listing_without_pausing_and_it_never_blocks_a_resume(): void
+    {
+        $x = $this->mta();
+        $r = Reputation::checkIpReputation($this->orgId, $x['ip1'], FakeReputationLookup::listingOnUceprotectOnly('203.0.113.10'));
+        $lists = array_column($r['transitions'], 'list');
+        sort($lists);
+        $this->assertSame(['dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net'], $lists);
+        $this->assertNull(DB::table('sending_ips')->where('id', $x['ip1'])->value('paused_at'));
+        $actions = DB::table('reputation_events')->where('target', '203.0.113.10')->where('event', 'listed')->pluck('action_taken')->all();
+        $this->assertCount(2, $actions);
+        foreach ($actions as $a) {
+            $this->assertStringContainsString('logged only', $a);
+        }
+
+        // A pause by hand can be lifted while the IP is still on those two lists.
+        SendingIps::setSendingIpPaused($this->owner(), $x['ip1'], true, 'checking the server');
+        $this->assertFalse(SendingIps::setSendingIpPaused($this->owner(), $x['ip1'], false, '')['paused']);
+    }
+
     public function test_owner_pauses_by_hand_with_a_reason_and_an_automatic_pause_is_kept_when_the_mail_server_is_unreachable(): void
     {
         $x = $this->mta();

@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-23 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
+_Last updated: 2026-12-25 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -56,6 +56,27 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 - **Forwarding.** One forwarding address per mailbox (`forward_to`), set by admins in the drawer or in bulk; the mailbox keeps its own copy. Written to the mail server's `mail_aliases`; a hand-written alias there is never changed. Mail forwarded to an outside address keeps the original sender (no sender rewriting), so SPF alone will not pass there; DKIM does.
 - New routes: `GET /api/mailboxes/:id/volume`, `GET /api/volume`, `PUT /api/mailboxes/:id/forwarding`, `POST /api/mailboxes/forwarding`. Migrations: Fastify `012`, Laravel `2026_12_23_000010`.
 
+**Hosting chosen (2026-12-25, nothing bought yet):** the panel goes on a **Hostinger KVM 1** VPS and the mail server on **Hetzner Cloud**. Why two hosts: Hostinger sells no extra IPs for a VPS and caps every VPS at 5 outgoing emails a minute, so it cannot be the mail server. Prices checked that day (before VAT): Hostinger KVM 1 $83.88 first year, then $155.88 a year; Hetzner CX23 about €5.49 a month plus €0.50 for its IPv4, each extra (floating) IPv4 €3.00 a month. Hetzner blocks ports 25 and 465 on new accounts; the unblock can be requested after one month and a paid first invoice, and is decided case by case. Still to confirm with Hetzner: that cold B2B email is acceptable under its spam clause, and reverse DNS on floating IPs.
+
+**Hetzner prices checked on hetzner.com (2026-12-25, USD, incl. the server's IPv4, before VAT):** CX23 $7.09 and CX33 $10.59 a month, but the whole Cost-Optimized (CX/CAX) line was marked "not available" that day. Regular Performance: CPX12 (1 vCPU, 2 GB, 40 GB) $11.59, CPX22 (2 vCPU, 4 GB, 80 GB) $20.09, CPX32 (4 vCPU, 8 GB, 160 GB) $36.09. Floating IPv4 €3.00 ($3.50), primary IPv4 €0.50 ($0.60), from Hetzner's IP pricing doc. If CX stays unavailable, a Hostinger KVM 1 is the cheaper home for the panel.
+
+**Service domain (2026-12-25):** the service runs on **`mailvolt.io`**, not `zonhack.com`. Planned hostnames: `panel.mailvolt.io` (panel), `u.mailvolt.io` (unsubscribe links), `mail1.mailvolt.io` (mail server, with `mail2`… for extra sending IPs). The domain is registered and its DNS is at Namecheap (`registrar-servers.com`); none of these records exist yet.
+
+**Pilot plan in the hosting Google Doc (read 2026-12-25, written by someone else, marked "agreed"; it replaces the Hetzner choice above):** 100 mailboxes on our own mail server, compared with Maildoso for 6 to 8 weeks. Sending servers at **OVH** (4 active IPs, 25 mailboxes each) with **AlexHost** as second host (1 spare IP); panel on Hostinger; up to 95 emails a day per mailbox (15 campaign, 80 warm-up). Nothing bought. Open points raised with the user, not settled: (1) the plan moves a blocklisted IP's mailboxes to the spare, which the project rules and the code refuse (a listed IP is paused, nothing re-routed); (2) 80 warm-up emails a day against the "no fake engagement" rule; (3) the spare IP at another host and "mailboxes kept off the sending servers" are not what the mail server image does today (one machine, Postfix and Dovecot together); (4) OVH port 25, reverse DNS on extra IPs, cold email policy and prices are unverified, AlexHost not checked at all; (5) new sending domains are needed, since Maildoso controls the DNS of the current ones.
+
+**Oliul's pilot decisions (2026-12-25, relayed by the user; they settle the open points above):**
+- Blocklisted IP: paused automatically; its mailboxes may then be moved to the spare IP **by hand** by the owner after checking the cause. No automatic swapping. Act on serious lists (Spamhaus, Barracuda); UCEPROTECT levels 2 and 3 are logged only. The spare is in SPF and has reverse DNS from the start.
+- Warm-up: through Instantly only, as an exception for the pilot; our platform generates none. About 2 a day per mailbox rising to 20 (not 80). With 15 campaign emails the server limit is **35 a day per mailbox**.
+- All 5 IPs (4 active, 1 spare) on one OVH server; no AlexHost for now. Mailboxes stay on the sending server; daily backup to another provider.
+- Domains: 5 ready, 5 more to buy. Start with 50 mailboxes on 5 domains and 2 IPs, then add the rest.
+- Order: one OVH VPS on a monthly plan, test it, then add IPs. Not ordered yet (the user's purchase).
+
+**OVH facts read on OVH's own pages (2026-12-25):** outgoing port 25 is not blocked by default on a VPS, but OVH's anti-spam system can block it per IP if it detects spam; a VPS in a **Local Zone** has no port 25 and no additional IPs, so never order one there. Reverse DNS is set per IP in the console once an A record points at the IP. Additional IPv4: €2.00 a month (OVH price list of March 2026). VPS on ovhcloud.com (en-ie): VPS-1 2 vCores/4 GB/40 GB "from €3.81", VPS-2 4 vCores/8 GB/75 GB "from €7.21" (the "from" price is presumably for a long term; the March list gives €6.49 and €9.99 monthly); weekly backup included. Not confirmed: the no-commitment monthly price at checkout, how many additional IPs one VPS can hold, any setup fee per IP, OVH's wording on cold email.
+
+**Code checked against the pilot rules (2026-12-25, Fastify; Laravel mirrors it):** the manual move already works: the owner's "Change…" (`setDomainSendingIps`) moves a domain off a paused IP, refuses a paused target and refuses a domain that is itself on a domain blocklist; the move is per domain, not per mailbox. A spare works as a sending IP added with a transport name and **Active off**: automatic binding skips inactive IPs but the owner can still pick it. The IP sweep checks Spamhaus ZEN, SpamCop, Barracuda and PSBL and any of them pauses (whether SpamCop and PSBL should keep pausing is still Oliul's call). Spamhaus only counts with `SPAMHAUS_DQS_KEY` or our own resolver. With 10 mailboxes per domain and pool size 1, IPs carry 20 or 30 mailboxes, not exactly 25.
+
+**Latest (2026-12-25, committed, not pushed):** log-only blocklists. The IP sweep now also checks **UCEPROTECT levels 2 and 3** (`dnsbl-2.uceprotect.net`, `dnsbl-3.uceprotect.net`). A listing there is recorded as an event ("logged only") and never pauses the IP, never blocks a resume, is left out of the pause alert, the go-live "Not on any blocklist" check and the Reputation summary count; the panel shows it as a warning pill marked "(log only)". The list names live in `apps/api/src/lib/blocklists.ts` and `Reputation::LOG_ONLY_IP_LISTS`. Tests: Fastify 179 pass (without `mta.test.ts`, not run), Laravel 294 pass, 1 skipped; typecheck clean. The pill was not looked at in the browser.
+
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
 - **Deployment:** not live anywhere. Needs a VPS (see section 7). The VPS kit and `deploy/install.sh` have still never run on a real server.
@@ -63,7 +84,7 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 - **Not exercised for real:** Laravel jobs under load on a real queue, the IMAP bounce reader against a real inbox, tool pushes (no API keys), the MySQL mail server outside the local check script.
 
 **Next candidates (ask the user which):**
-1. Get a VPS, deploy the panel and the mail server.
+1. Buy the Hostinger KVM 1 (panel) and open the Hetzner Cloud account (mail server; its port 25 wait starts at sign-up), then deploy both.
 2. Cut over to Laravel + MySQL: migrate the data, switch `deploy/` to the Laravel image, retire `apps/api`.
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
 4. More from the Maildoso comparison: reputation score per mailbox, advice cards, password reset, timed rest for a burned mailbox.
@@ -120,6 +141,7 @@ Status: ✅ built and tested · 🟡 partly / not verified live · ⏸ hidden in
 | Mail servers | Mandatory settings: postmaster@/abuse@, unknown sender domains refused, bounce lifetime 2 days | ✅ local | `infra/mailserver` |
 | Mail servers | Daily limit per mailbox enforced by the mail server at submission (recipients counted, 450 over the limit, fails closed); both APIs write the limit; `limits:sync` backfill | ✅ local | `infra/mailserver/daily-limit-policy`, `services/serverLimits.ts`, `Services/ServerLimits.php` |
 | Mail servers | Mail server database on PostgreSQL or MySQL (`MAILDB_DRIVER`) | ✅ local | `infra/mailserver`, `docs/mailserver/*.mysql.sql`, `infra/mailserver/check-mysql.mjs` |
+| Mail servers | Log-only blocklists: UCEPROTECT levels 2 and 3 are checked and recorded but never pause an IP or block a resume | ✅ L local | `lib/blocklists.ts`, `Reputation::LOG_ONLY_IP_LISTS`, `ReputationChecks.vue` |
 | Mail servers | Webhook alert when a sending IP is paused automatically (`ALERT_WEBHOOK_URL`) | ✅ tested on fakes | `services/alerts.ts`, `Services/Alerts.php` |
 | Maildoso | Inventory import via API (preview, active-only, names) | 🟡 needs PAT | `providers/maildoso.ts` |
 | Maildoso | Account creation | behind `allowCreate=false` (paid) | |
@@ -187,7 +209,7 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 - **Never write DNS automatically.** Writes need the owner to enable them, an approved plan or confirmed edit, are logged and can be rolled back. Never overwrite SPF/DKIM/DMARC; SPF is merged.
 - **Never expose SMTP passwords** in tables, logs, API responses or the console. Encrypted at rest. Exceptions: owner-only export with `INCLUDE PASSWORDS`, admin Reveal (both audited without values).
 - Credential files never go into git (`*.csv` ignored).
-- **No IP rotation / switching to dodge limits**, no filter evasion, no fake engagement, no fake sender identities, no sending to opted-out recipients. Multi-IP = a fixed pool of at most 4 IPs per domain, each mailbox always on the same IP; no per-message rotation, a listed IP is paused (never swapped for a spare, its mail never re-routed), no sender-domain rotation.
+- **No IP rotation / switching to dodge limits**, no filter evasion, no fake engagement, no fake sender identities, no sending to opted-out recipients. Multi-IP = a fixed pool of at most 4 IPs per domain, each mailbox always on the same IP; no per-message rotation, a listed IP is paused (never swapped for a spare automatically, its mail never re-routed; since 2026-12-25 the owner may move its mailboxes to the spare by hand after checking the cause), no sender-domain rotation.
 - If an API or credential is missing, build the adapter and document the blocker. **Never simulate success** or show fake metrics.
 - Maildoso creation uses paid quota: stays `allowCreate=false` unless explicitly approved.
 - Tests use only `*_test` databases (the dev mail container serves `mailserver_dev`).
@@ -217,13 +239,17 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 | 2026-12-23 | Over the daily limit the mail server answers a temporary 450 and never moves mail to another mailbox or IP; if its database is unreachable it defers mail (fails closed) | Claude, following the project rules |
 | 2026-12-23 | Pause alert goes to a webhook URL only (`ALERT_WEBHOOK_URL`); no email channel | Claude |
 | 2026-12-23 | Build the first three items of the Maildoso comparison: daily volume view, IMAP sign-in test, forwarding. Forwarding is plain (no sender rewriting) and an IMAP failure never changes a mailbox's status | user / Claude |
+| 2026-12-25 | Hosting: panel on Hostinger VPS KVM 1, mail server on Hetzner Cloud (Hostinger has no extra IPs and a 5 emails a minute cap) | user |
+| 2026-12-25 | Service domain is `mailvolt.io` (panel, unsubscribe and mail server hostnames), not `zonhack.com` | user |
+| 2026-12-25 | Pilot plan (hosting Google Doc): 100 mailboxes, sending at OVH with AlexHost as second host, panel on Hostinger; replaces the Hetzner choice. Its spare-IP move and warm-up volume conflict with section 5 and are not settled | supervisor's plan in the doc; conflicts flagged by Claude |
+| 2026-12-25 | Pilot: a blocklisted IP is paused automatically and its mailboxes may be moved to the spare by hand after checking the cause (this amends the "never swapped for a spare" rule for manual owner moves only); warm-up through Instantly only, up to 20 a day, server limit 35; 5 IPs on one OVH server; start with 50 mailboxes on 2 IPs | Oliul (supervisor) |
 
 ---
 
 ## 7. Blocked on real access (not code)
 
 1. Maildoso PAT (app.maildoso.com → Settings → API Keys). Base URL is likely `https://api.maildoso.com` (unconfirmed until a health check).
-2. A **VPS** with port 25 open and reverse DNS (PTR) control, for the mail server.
+2. A **VPS** with port 25 open and reverse DNS (PTR) control, for the mail server. Chosen: Hetzner Cloud (2026-12-25); not bought yet, and port 25 there opens only on request after the first paid month.
 3. A server + two public hostnames for the panel and the unsubscribe host (Let's Encrypt).
 4. Seed inbox accounts for placement tests.
 5. Spamhaus DQS key (or own resolver).
@@ -279,3 +305,4 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 - **2026-12-21:** separate input fields per mailbox and an address format dropdown on the Create mailboxes page; Dashboard redesign and light theme; other pages matched to it, small-screen menu fixed, MailVolt brand and logo.
 - **2026-12-23:** "anything left to build?", then "complete all of the code list": finished the Laravel port, mail server daily limit and MySQL option, pause alert, Nuxt full-mode pages; removed the React panel.
 - **2026-12-23 (later):** read Oliul's forwarded Maildoso support thread (no IP details in it); "what should MailVolt add from Maildoso?"; built the IMAP sign-in test, daily volume views and forwarding.
+- **2026-12-25:** deployment cost check (Hostinger KVM 1, extra IP prices at several hosts); chose Hostinger KVM 1 for the panel and Hetzner Cloud for the mail server.

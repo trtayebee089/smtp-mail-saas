@@ -189,8 +189,9 @@ class ReputationTest extends MailOpsTestCase
         $this->assertMatchesRegularExpression('/DNSBL_RESOLVERS/', $o['note']);
         $this->assertSame(['id', 'ip', 'expected_ptr', 'ptr_actual', 'fcrdns_ok', 'last_checked_at', 'notes', 'provider', 'checks'], array_keys($o['ips'][0]));
         $this->assertSame([$ip, '192.0.2.10', ['mta1.mail.example'], true, null], [$o['ips'][0]['id'], $o['ips'][0]['ip'], $o['ips'][0]['ptr_actual'], $o['ips'][0]['fcrdns_ok'], $o['ips'][0]['provider']]);
-        $this->assertSame(['b.barracudacentral.org', 'bl.spamcop.net', 'psbl.surriel.com', 'zen.spamhaus.org'], array_column($o['ips'][0]['checks'], 'list'));
-        $this->assertSame(['list' => 'bl.spamcop.net', 'status' => 'listed', 'response' => 'SpamCop: 127.0.0.2'], $o['ips'][0]['checks'][1]);
+        $this->assertSame(['b.barracudacentral.org', 'bl.spamcop.net', 'dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net', 'psbl.surriel.com', 'zen.spamhaus.org'], array_column($o['ips'][0]['checks'], 'list'));
+        $this->assertSame([false, false, true, true, false, false], array_column($o['ips'][0]['checks'], 'logOnly'));
+        $this->assertSame(['list' => 'bl.spamcop.net', 'status' => 'listed', 'response' => 'SpamCop: 127.0.0.2', 'logOnly' => false], $o['ips'][0]['checks'][1]);
         $this->assertSame(['listed.example', 'quiet.example'], array_column($o['domains'], 'name'));
         $this->assertSame($d, $o['domains'][0]['id']);
         $this->assertSame(['list', 'status', 'response', 'checked_at'], array_keys($o['domains'][0]['checks'][0]));

@@ -179,7 +179,7 @@ final class Readiness
             'detail' => $dn ? "$dReady of $dn domains with mailboxes are ready; average readiness ".($score ?? '—')."/100 (minimum $minReadiness)." : 'No domains with mailboxes yet.',
             'action' => ['label' => 'Domains', 'href' => '/domains']];
         $rep = DB::selectOne(
-            "SELECT COALESCE(SUM(status = 'listed'), 0) AS listed, COALESCE(SUM(status = 'error' AND LOWER(list) LIKE '%spamhaus%'), 0) AS sh_err, count(*) AS n
+            "SELECT COALESCE(SUM(status = 'listed' AND list NOT IN ('dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net')), 0) AS listed, COALESCE(SUM(status = 'error' AND LOWER(list) LIKE '%spamhaus%'), 0) AS sh_err, count(*) AS n
              FROM reputation_checks WHERE org_id = ?", [$orgId]);
         $listed = (int) $rep->listed;
         $items[] = ['id' => 'blocklists', 'label' => 'Not on any blocklist', 'status' => ! (int) $rep->n ? 'warn' : ($listed ? 'fail' : 'pass'),

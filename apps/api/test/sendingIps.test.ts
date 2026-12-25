@@ -185,7 +185,7 @@ describe('pausing a sending IP', () => {
     const row = await one(`SELECT paused_at, paused_reason FROM sending_ips WHERE id=$1`, [ip1.id]);
     expect(row!.paused_at).toBeTruthy();
     expect(row!.paused_reason).toMatch(/Listed on/);
-    expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.10' AND event='listed' LIMIT 1`))!.action_taken).toMatch(/paused this IP/);
+    expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.10' AND event='listed' AND list='zen.spamhaus.org' LIMIT 1`))!.action_taken).toMatch(/paused this IP/);
     expect(await one(`SELECT 1 AS x FROM audit_logs WHERE action='sending_ip.pause'`)).toBeTruthy();
 
     // Still listed: resuming is refused. A paused IP takes no new domain and cannot be added to a pool.
@@ -200,6 +200,27 @@ describe('pausing a sending IP', () => {
     expect(await setSendingIpPaused(owner, ip1.id, false, '')).toMatchObject({ paused: false, pushed: true });
     expect(paused).toEqual([['ip1', true], ['ip1', false]]);
     expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeNull();
+  });
+
+  it('records a UCEPROTECT level 2 or 3 listing without pausing, and it never blocks a resume', async () => {
+    // Listed only on the two network-wide lists; every list answers its test entry.
+    const onlyUce = (listedIp: string): Lookup => ({
+      a: async (name) => (name.startsWith('2.0.0.127.')
+        || (name.startsWith(listedIp.split('.').reverse().join('.') + '.') && name.includes('uceprotect')) ? ['127.0.0.2'] : []),
+      reverse: async () => [],
+    });
+    const { owner, ip1 } = await setup();
+    const r = await checkIpReputation(orgId, ip1.id, onlyUce('203.0.113.10'));
+    expect(r.transitions.map((t) => t.list).sort()).toEqual(['dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net']);
+    expect(paused).toEqual([]);
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeNull();
+    const ev = await q(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.10' AND event='listed'`);
+    expect(ev.length).toBe(2);
+    expect(ev.every((e: any) => /logged only/.test(e.action_taken))).toBe(true);
+
+    // A pause by hand can be lifted while the IP is still on those two lists.
+    await setSendingIpPaused(owner, ip1.id, true, 'checking the server');
+    expect(await setSendingIpPaused(owner, ip1.id, false, '')).toMatchObject({ paused: false });
   });
 
   it('lets the owner pause by hand with a reason, and keeps an automatic pause when the mail server is unreachable', async () => {
@@ -217,7 +238,7 @@ describe('pausing a sending IP', () => {
     expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip2.id]))!.paused_at).toBeNull();
     await checkIpReputation(orgId, ip2.id, lookupListing('203.0.113.11'));
     expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip2.id]))!.paused_at).toBeTruthy();
-    expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.11' LIMIT 1`))!.action_taken).toMatch(/could not be reached/);
+    expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.11' AND list='zen.spamhaus.org' LIMIT 1`))!.action_taken).toMatch(/could not be reached/);
   });
 });
 

@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { LOG_ONLY_IP_LISTS } from '../lib/blocklists.js';
 import { one, q } from '../db/pool.js';
 import { queue, QUEUE_NAMES } from '../queue/queues.js';
 
@@ -124,8 +125,8 @@ export async function goLiveReadiness(orgId: string, deps: ReadinessDeps = {}) {
       detail: d.n ? `${d.ready} of ${d.n} domains with mailboxes are ready; average readiness ${d.score ?? '—'}/100 (minimum ${config.PILOT_MIN_READINESS}).` : 'No domains with mailboxes yet.',
       action: { label: 'Domains', href: '/domains' } });
     const rep = await one<any>(
-      `SELECT count(*) FILTER (WHERE status='listed')::int AS listed, count(*) FILTER (WHERE status='error' AND list ILIKE '%spamhaus%')::int AS sh_err,
-              count(*)::int AS n, max(checked_at) AS last FROM reputation_checks WHERE org_id=$1`, [orgId]);
+      `SELECT count(*) FILTER (WHERE status='listed' AND list <> ALL($2::text[]))::int AS listed, count(*) FILTER (WHERE status='error' AND list ILIKE '%spamhaus%')::int AS sh_err,
+              count(*)::int AS n, max(checked_at) AS last FROM reputation_checks WHERE org_id=$1`, [orgId, LOG_ONLY_IP_LISTS]);
     items.push({ id: 'blocklists', label: 'Not on any blocklist', status: !rep.n ? 'warn' : rep.listed ? 'fail' : 'pass',
       detail: !rep.n ? 'Blocklist checks have not run yet.' : rep.listed ? `${rep.listed} active listing(s). Fix and request delisting before sending.` : 'No listings on the lists that answered.',
       action: { label: 'Reputation', href: '/reputation' } });

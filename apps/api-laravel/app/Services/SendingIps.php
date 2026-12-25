@@ -61,14 +61,15 @@ final class SendingIps
      * @param  list<string>  $ips
      * @return array<string, list<string>>
      */
-    private static function listedOn(string $orgId, array $ips): array
+    private static function listedOn(string $orgId, array $ips, bool $actionableOnly = false): array
     {
         $out = [];
         if (! $ips) {
             return $out;
         }
         $rows = DB::table('reputation_checks')->where('org_id', $orgId)->where('target_type', 'ip')->where('status', 'listed')
-            ->whereIn('target', $ips)->orderBy('list')->get(['target', 'list']);
+            ->whereIn('target', $ips)->when($actionableOnly, fn ($q) => $q->whereNotIn('list', Reputation::LOG_ONLY_IP_LISTS))
+            ->orderBy('list')->get(['target', 'list']);
         foreach ($rows as $r) {
             $out[$r->target][] = $r->list;
         }
@@ -361,7 +362,7 @@ final class SendingIps
             throw ApiError::badRequest('Give a reason for the pause (it is kept in the activity log)');
         }
         if (! $paused) {
-            $listed = self::listedOn($actor->orgId, [$ip->ip])[$ip->ip] ?? [];
+            $listed = self::listedOn($actor->orgId, [$ip->ip], true)[$ip->ip] ?? [];
             if ($listed) {
                 throw ApiError::badRequest("{$ip->ip} is still listed on ".implode(', ', $listed).'. Fix the cause and get it delisted before resuming.');
             }
@@ -416,7 +417,7 @@ final class SendingIps
         if (! $r['changed']) {
             return 'already paused';
         }
-        $lists = self::listedOn($orgId, [$ip->ip])[$ip->ip] ?? [];
+        $lists = self::listedOn($orgId, [$ip->ip], true)[$ip->ip] ?? [];
         if (! in_array($list, $lists, true)) {
             $lists[] = $list;
             sort($lists);

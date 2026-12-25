@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { LOG_ONLY_IP_LISTS } from '../lib/blocklists.js';
 import { getPool, one, q, withTx, type Db } from '../db/pool.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { isValidHostname } from '../lib/validation.js';
@@ -197,7 +198,7 @@ async function applyPaused(actor: Actor, id: string, paused: boolean, reason: st
   if (!ip.transport || !ip.provider_id) throw badRequest('This IP is not a named sending IP of a mail server');
   if (paused && reason.trim().length < 5) throw badRequest('Give a reason for the pause (it is kept in the activity log)');
   if (!paused) {
-    const listed = await q(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed'`, [actor.orgId, ip.addr]);
+    const listed = await q(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed' AND list <> ALL($3::text[])`, [actor.orgId, ip.addr, LOG_ONLY_IP_LISTS]);
     if (listed.length) throw badRequest(`${ip.addr} is still listed on ${listed.map((l) => l.list).join(', ')}. Fix the cause and get it delisted before resuming.`);
   }
   const same = { ip: ip.addr as string, paused, pushed: true, changed: false, pausedAt: null };
@@ -230,7 +231,7 @@ export async function autoPauseListedIp(orgId: string, id: string, list: string)
   if (ip.paused_at) return 'already paused';
   const r = await applyPaused(systemActor(orgId), id, true, `Listed on ${list}: investigate and request delisting before resuming`, { bestEffort: true });
   if (!r.changed) return 'already paused';
-  const lists = (await q<{ list: string }>(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed' ORDER BY list`, [orgId, ip.addr])).map((l) => l.list);
+  const lists = (await q<{ list: string }>(`SELECT list FROM reputation_checks WHERE org_id=$1 AND target_type='ip' AND target=$2 AND status='listed' AND list <> ALL($3::text[]) ORDER BY list`, [orgId, ip.addr, LOG_ONLY_IP_LISTS])).map((l) => l.list);
   if (!lists.includes(list)) { lists.push(list); lists.sort(); }
   const provider = await one<{ name: string }>(`SELECT name FROM providers WHERE id=$1`, [ip.provider_id]);
   await sendingIpPausedAlert(orgId, { id, ip: ip.addr, provider: provider?.name ?? null, listedOn: lists, pausedAt: r.pausedAt!.toISOString(), pushed: r.pushed });

@@ -52,6 +52,13 @@ final class Reputation
     }
 
     /**
+     * IP blocklists that are recorded but never acted on: a listing does not pause the sending IP, does not block
+     * a resume and does not fail the go-live check. UCEPROTECT levels 2 and 3 list whole networks and providers,
+     * not one sender (decision of 2026-12-25).
+     */
+    public const LOG_ONLY_IP_LISTS = ['dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net'];
+
+    /**
      * The blocklists for sending IPs. `test` is the list's always-listed entry, used to prove the list really
      * answers this resolver.
      *
@@ -66,6 +73,9 @@ final class Reputation
             ['name' => 'bl.spamcop.net', 'test' => '2.0.0.127', 'zone' => 'bl.spamcop.net'],
             ['name' => 'b.barracudacentral.org', 'test' => '2.0.0.127', 'zone' => 'b.barracudacentral.org'],
             ['name' => 'psbl.surriel.com', 'test' => '2.0.0.127', 'zone' => 'psbl.surriel.com'],
+            // Log only (LOG_ONLY_IP_LISTS): a listing is recorded and never pauses the IP.
+            ['name' => 'dnsbl-2.uceprotect.net', 'test' => '2.0.0.127', 'zone' => 'dnsbl-2.uceprotect.net'],
+            ['name' => 'dnsbl-3.uceprotect.net', 'test' => '2.0.0.127', 'zone' => 'dnsbl-3.uceprotect.net'],
         ];
     }
 
@@ -106,6 +116,10 @@ final class Reputation
                 return $simple('Barracuda BRBL');
             case 'psbl.surriel.com':
                 return $simple('PSBL');
+            case 'dnsbl-2.uceprotect.net':
+                return $simple('UCEPROTECT level 2 (network)');
+            case 'dnsbl-3.uceprotect.net':
+                return $simple('UCEPROTECT level 3 (provider)');
             case 'dbl.spamhaus.org':
                 foreach ($ans as $a) {
                     if ($err = self::spamhausError($a)) {
@@ -315,7 +329,8 @@ final class Reputation
         $transitions = self::record($orgId, 'ip', $ip->ip, $results);
         foreach ($transitions as $t) {
             // A listed IP is paused where it is: its mail is never moved to another IP, and nothing un-pauses it.
-            $action = $t['event'] === 'listed' ? SendingIps::autoPauseListedIp($orgId, $ipId, $t['list']) : 'none (resume manually)';
+            $action = in_array($t['list'], self::LOG_ONLY_IP_LISTS, true) ? 'logged only (this list never pauses an IP)'
+                : ($t['event'] === 'listed' ? SendingIps::autoPauseListedIp($orgId, $ipId, $t['list']) : 'none (resume manually)');
             self::event($orgId, 'ip', $ip->ip, $t, $action);
         }
 
@@ -366,6 +381,8 @@ final class Reputation
             $row = ['list' => $c->list, 'status' => $c->status, 'response' => $c->response];
             if ($c->target_type === 'domain') {
                 $row['checked_at'] = self::pgJsonTime($c->checked_at);
+            } else {
+                $row['logOnly'] = in_array($c->list, self::LOG_ONLY_IP_LISTS, true);
             }
             $checks[$c->target_type][strtolower($c->target)][] = $row;
         }
@@ -383,7 +400,7 @@ final class Reputation
             'ips' => $ips, 'domains' => $domains, 'events' => $events,
             'summary' => [
                 'domainsListed' => $has($domains, 'listed'),
-                'ipsListed' => $has($ips, 'listed'),
+                'ipsListed' => count(array_filter($ips, fn ($x) => (bool) array_filter($x['checks'], fn ($c) => $c['status'] === 'listed' && ! $c['logOnly']))),
                 'errors' => $has([...$domains, ...$ips], 'error'),
                 'unchecked' => count(array_filter($domains, fn ($d) => ! $d['checks'])),
             ],

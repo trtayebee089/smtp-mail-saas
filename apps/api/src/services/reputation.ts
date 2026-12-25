@@ -5,6 +5,7 @@ import { one, q, withTx } from '../db/pool.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { audit, systemActor, type Actor } from './audit.js';
 import { autoPauseListedIp } from './sendingIps.js';
+import { LOG_ONLY_IP_LISTS, isLogOnlyList } from '../lib/blocklists.js';
 
 /**
  * Reputation monitoring: DNS blocklists (IP + domain) and PTR / forward-confirmed reverse DNS for sending IPs.
@@ -46,6 +47,9 @@ export const IP_LISTS: ListDef[] = [
   { name: 'bl.spamcop.net', test: '2.0.0.127', zone: () => 'bl.spamcop.net', interpret: simple('SpamCop') },
   { name: 'b.barracudacentral.org', test: '2.0.0.127', zone: () => 'b.barracudacentral.org', interpret: simple('Barracuda BRBL') },
   { name: 'psbl.surriel.com', test: '2.0.0.127', zone: () => 'psbl.surriel.com', interpret: simple('PSBL') },
+  // Log only (lib/blocklists.ts): these list whole networks, so a listing is recorded and never pauses the IP.
+  { name: 'dnsbl-2.uceprotect.net', test: '2.0.0.127', zone: () => 'dnsbl-2.uceprotect.net', interpret: simple('UCEPROTECT level 2 (network)') },
+  { name: 'dnsbl-3.uceprotect.net', test: '2.0.0.127', zone: () => 'dnsbl-3.uceprotect.net', interpret: simple('UCEPROTECT level 3 (provider)') },
 ];
 
 export const DOMAIN_LISTS: ListDef[] = [
@@ -159,7 +163,8 @@ export async function checkIpReputation(orgId: string, ipId: string, lookup: Loo
   await q(`UPDATE sending_ips SET ptr_actual=$2, fcrdns_ok=$3, last_checked_at=now() WHERE id=$1`, [ipId, ptr.names, ptr.fcrdns]);
   const transitions = await record(orgId, 'ip', ip.ip, results);
   for (const t of transitions) {
-    const action = t.event === 'listed' ? await autoPauseListedIp(orgId, ipId, t.list) : 'none (resume manually)';
+    const action = isLogOnlyList(t.list) ? 'logged only (this list never pauses an IP)'
+      : t.event === 'listed' ? await autoPauseListedIp(orgId, ipId, t.list) : 'none (resume manually)';
     await q(`INSERT INTO reputation_events (org_id, target_type, target, list, event, response, action_taken) VALUES ($1,'ip',$2,$3,$4,$5,$6)`,
       [orgId, ip.ip, t.list, t.event, t.detail, action]);
   }
@@ -180,9 +185,9 @@ export async function addSendingIp(actor: Actor, input: { ip: string; providerId
 export async function reputationOverview(orgId: string) {
   const [ips, domains, events] = await Promise.all([
     q(`SELECT s.id, host(s.ip) AS ip, s.expected_ptr, s.ptr_actual, s.fcrdns_ok, s.last_checked_at, s.notes, p.name AS provider,
-         coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response) ORDER BY c.list) FROM reputation_checks c
+         coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response, 'logOnly', c.list = ANY($2::text[])) ORDER BY c.list) FROM reputation_checks c
                    WHERE c.org_id=s.org_id AND c.target_type='ip' AND c.target=host(s.ip)), '[]') AS checks
-       FROM sending_ips s LEFT JOIN providers p ON p.id=s.provider_id WHERE s.org_id=$1 ORDER BY s.ip`, [orgId]),
+       FROM sending_ips s LEFT JOIN providers p ON p.id=s.provider_id WHERE s.org_id=$1 ORDER BY s.ip`, [orgId, LOG_ONLY_IP_LISTS]),
     q(`SELECT d.id, d.name, d.status,
          coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response, 'checked_at', c.checked_at) ORDER BY c.list) FROM reputation_checks c
                    WHERE c.org_id=d.org_id AND c.target_type='domain' AND c.target=d.name::text), '[]') AS checks
@@ -193,7 +198,7 @@ export async function reputationOverview(orgId: string) {
     ips, domains, events,
     summary: {
       domainsListed: domains.filter((d) => d.checks.some((c: any) => c.status === 'listed')).length,
-      ipsListed: ips.filter((i) => i.checks.some((c: any) => c.status === 'listed')).length,
+      ipsListed: ips.filter((i) => i.checks.some((c: any) => c.status === 'listed' && !c.logOnly)).length,
       errors: [...domains, ...ips].filter((x) => x.checks.some((c: any) => c.status === 'error')).length,
       unchecked: domains.filter((d) => !d.checks.length).length,
     },
