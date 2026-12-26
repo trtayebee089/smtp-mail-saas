@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-25: log-only blocklists (committed, not pushed)
+### 2026-12-25: log-only blocklists (`f90f3ed`, pushed)
 
 - Both APIs: the IP blocklist sweep also checks UCEPROTECT levels 2 and 3. A listing is recorded ("logged only") and never pauses the IP, blocks a resume, appears in the pause alert, or fails the go-live blocklist check.
 - Panel: such a listing shows as a warning pill marked "(log only)" on the Reputation page (not viewed in the browser).
@@ -140,7 +140,7 @@ Newest first. Add an entry after every piece of work: date, what changed, the co
 - Tests: Fastify 179 pass (without `mta.test.ts`), Laravel 294 pass and 1 skipped, typecheck clean.
 - Left: Oliul to say whether SpamCop and PSBL keep pausing an IP.
 
-### 2026-12-25: hosting decision and pilot plan (no code change; committed, not pushed)
+### 2026-12-25: hosting decision and pilot plan (no code change; `f90f3ed`, pushed)
 
 - Panel: Hostinger VPS KVM 1 (1 vCPU, 4 GB, 50 GB). Mail server: Hetzner Cloud (CX23 to start), extra sending IPs as floating IPv4s.
 - Hostinger cannot be the mail server: no extra IPs per VPS, and a fixed cap of 5 outgoing emails a minute on every VPS plan.

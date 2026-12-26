@@ -75,7 +75,7 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Code checked against the pilot rules (2026-12-25, Fastify; Laravel mirrors it):** the manual move already works: the owner's "Change…" (`setDomainSendingIps`) moves a domain off a paused IP, refuses a paused target and refuses a domain that is itself on a domain blocklist; the move is per domain, not per mailbox. A spare works as a sending IP added with a transport name and **Active off**: automatic binding skips inactive IPs but the owner can still pick it. The IP sweep checks Spamhaus ZEN, SpamCop, Barracuda and PSBL and any of them pauses (whether SpamCop and PSBL should keep pausing is still Oliul's call). Spamhaus only counts with `SPAMHAUS_DQS_KEY` or our own resolver. With 10 mailboxes per domain and pool size 1, IPs carry 20 or 30 mailboxes, not exactly 25.
 
-**Latest (2026-12-25, committed, not pushed):** log-only blocklists. The IP sweep now also checks **UCEPROTECT levels 2 and 3** (`dnsbl-2.uceprotect.net`, `dnsbl-3.uceprotect.net`). A listing there is recorded as an event ("logged only") and never pauses the IP, never blocks a resume, is left out of the pause alert, the go-live "Not on any blocklist" check and the Reputation summary count; the panel shows it as a warning pill marked "(log only)". The list names live in `apps/api/src/lib/blocklists.ts` and `Reputation::LOG_ONLY_IP_LISTS`. Tests: Fastify 179 pass (without `mta.test.ts`, not run), Laravel 294 pass, 1 skipped; typecheck clean. The pill was not looked at in the browser.
+**Latest (2026-12-25, `f90f3ed`, pushed):** log-only blocklists. The IP sweep now also checks **UCEPROTECT levels 2 and 3** (`dnsbl-2.uceprotect.net`, `dnsbl-3.uceprotect.net`). A listing there is recorded as an event ("logged only") and never pauses the IP, never blocks a resume, is left out of the pause alert, the go-live "Not on any blocklist" check and the Reputation summary count; the panel shows it as a warning pill marked "(log only)". The list names live in `apps/api/src/lib/blocklists.ts` and `Reputation::LOG_ONLY_IP_LISTS`. Tests: Fastify 179 pass (without `mta.test.ts`, not run), Laravel 294 pass, 1 skipped; typecheck clean. The pill was not looked at in the browser.
 
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
@@ -84,7 +84,7 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 - **Not exercised for real:** Laravel jobs under load on a real queue, the IMAP bounce reader against a real inbox, tool pushes (no API keys), the MySQL mail server outside the local check script.
 
 **Next candidates (ask the user which):**
-1. Buy the Hostinger KVM 1 (panel) and open the Hetzner Cloud account (mail server; its port 25 wait starts at sign-up), then deploy both.
+1. Pilot: order one OVH VPS on a monthly plan (not in a Local Zone), run the port 25 and reverse DNS tests, then add the extra IPs; panel on a Hostinger KVM 1.
 2. Cut over to Laravel + MySQL: migrate the data, switch `deploy/` to the Laravel image, retire `apps/api`.
 3. Import the 1,000 Maildoso mailboxes from the user's CSV files (Mailboxes → Import CSV, preview first).
 4. More from the Maildoso comparison: reputation score per mailbox, advice cards, password reset, timed rest for a burned mailbox.
@@ -249,7 +249,7 @@ Claude Code preview servers are in `.claude/launch.json`: `api`, `web-nuxt`, `we
 ## 7. Blocked on real access (not code)
 
 1. Maildoso PAT (app.maildoso.com → Settings → API Keys). Base URL is likely `https://api.maildoso.com` (unconfirmed until a health check).
-2. A **VPS** with port 25 open and reverse DNS (PTR) control, for the mail server. Chosen: Hetzner Cloud (2026-12-25); not bought yet, and port 25 there opens only on request after the first paid month.
+2. A **VPS** with port 25 open and reverse DNS (PTR) control, for the mail server. Chosen for the pilot: OVH (2026-12-25, replacing Hetzner); not ordered yet.
 3. A server + two public hostnames for the panel and the unsubscribe host (Let's Encrypt).
 4. Seed inbox accounts for placement tests.
 5. Spamhaus DQS key (or own resolver).
