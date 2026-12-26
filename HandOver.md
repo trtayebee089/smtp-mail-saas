@@ -132,6 +132,10 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-26: hosting Google Doc updated (no code change, not committed yet)
+
+- The doc's "Pilot plan and next steps" section was rewritten with Oliul's decisions (one OVH server, 5 IPs, 35 emails a day, warm-up through Instantly only, manual move to the spare) and the OVH findings (port 25, Local Zones, reverse DNS, prices). Later the whole doc was replaced by one final version, "MailVolt pilot: hosting plan and costs": the OVH plan, costs (about €18 a month at OVH plus $83.88 first year for the Hostinger KVM 1), steps, open points, the hosts ruled out and the competitor table. The Hetzner price tables and setup totals were removed (still in the doc's version history).
+
 ### 2026-12-25: log-only blocklists (`f90f3ed`, pushed)
 
 - Both APIs: the IP blocklist sweep also checks UCEPROTECT levels 2 and 3. A listing is recorded ("logged only") and never pauses the IP, blocks a resume, appears in the pause alert, or fails the go-live blocklist check.

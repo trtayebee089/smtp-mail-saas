@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-25 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
+_Last updated: 2026-12-26 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -76,6 +76,8 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 **Code checked against the pilot rules (2026-12-25, Fastify; Laravel mirrors it):** the manual move already works: the owner's "Change…" (`setDomainSendingIps`) moves a domain off a paused IP, refuses a paused target and refuses a domain that is itself on a domain blocklist; the move is per domain, not per mailbox. A spare works as a sending IP added with a transport name and **Active off**: automatic binding skips inactive IPs but the owner can still pick it. The IP sweep checks Spamhaus ZEN, SpamCop, Barracuda and PSBL and any of them pauses (whether SpamCop and PSBL should keep pausing is still Oliul's call). Spamhaus only counts with `SPAMHAUS_DQS_KEY` or our own resolver. With 10 mailboxes per domain and pool size 1, IPs carry 20 or 30 mailboxes, not exactly 25.
 
 **Latest (2026-12-25, `f90f3ed`, pushed):** log-only blocklists. The IP sweep now also checks **UCEPROTECT levels 2 and 3** (`dnsbl-2.uceprotect.net`, `dnsbl-3.uceprotect.net`). A listing there is recorded as an event ("logged only") and never pauses the IP, never blocks a resume, is left out of the pause alert, the go-live "Not on any blocklist" check and the Reputation summary count; the panel shows it as a warning pill marked "(log only)". The list names live in `apps/api/src/lib/blocklists.ts` and `Reputation::LOG_ONLY_IP_LISTS`. Tests: Fastify 179 pass (without `mta.test.ts`, not run), Laravel 294 pass, 1 skipped; typecheck clean. The pill was not looked at in the browser.
+
+**Hosting Google Doc (2026-12-26, no code change):** the doc was replaced by one final version, "MailVolt pilot: hosting plan and costs": the OVH plan with Oliul's decisions, costs (OVH VPS-2 with 5 IPs about €18 a month, Hostinger KVM 1 $83.88 first year, about $336 for the first year), steps, open points, hosts ruled out and the competitor table. The Hetzner price tables were removed (kept in the doc's version history).
 
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
