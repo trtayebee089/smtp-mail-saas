@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-29: SpamCop and PSBL are alert-only (committed, not pushed)
+### 2026-12-29: SpamCop and PSBL are alert-only (`e3dccec`, pushed)
 - A new SpamCop or PSBL listing sends one webhook alert (`sending_ip.listed`) and never pauses the IP or blocks a resume. Spamhaus ZEN and Barracuda still pause. Both APIs, with tests; panel pill shows "(alert only)".
 - Files: `apps/api/src/lib/blocklists.ts`, `services/alerts.ts`, `services/reputation.ts`, `services/sendingIps.ts`; Laravel `Reputation.php`, `Alerts.php`, `SendingIps.php`; `ReputationChecks.vue`; tests in both.
 - Tests: Fastify 180 pass (no `mta.test.ts`), Laravel 295 pass and 1 skipped, typechecks clean. Pill not viewed in the browser.
