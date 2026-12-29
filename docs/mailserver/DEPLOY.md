@@ -261,6 +261,47 @@ The check opens connections and walks the SMTP dialogue only up to `RCPT TO`. It
 4. Warm up slowly with the panel's per-mailbox and per-domain limits.
 5. Scale only after the pilot's go/no-go report says **Go**.
 
+## Backups (Backblaze B2)
+
+`infra/mailserver/vps/backup.sh` backs up the mail host once a day: every mailbox's mail (`/srv/mailserver/vmail`) and a dump of the mailbox database. [restic](https://restic.net) encrypts everything on the server before upload and stores it in a Backblaze B2 bucket through B2's S3-compatible API (the way restic recommends for B2). After the first run only new and changed files are uploaded.
+
+**Set it up (once):**
+
+1. In Backblaze B2 create a **private** bucket. Set its lifecycle rule to **Keep only the last version of the file**, or data that restic removes stays in the bucket (and on the bill) as hidden versions.
+2. Create an **application key** limited to that bucket, with read and write access. Note the keyID and the applicationKey (shown once).
+3. Fill in `BACKUP_BUCKET`, `BACKUP_S3_ENDPOINT` (shown on the bucket, such as `s3.eu-central-003.backblazeb2.com`), `BACKUP_KEY_ID` and `BACKUP_APP_KEY` in `infra/mailserver/vps/.env`. Leave `BACKUP_PASSWORD` empty.
+4. Run `sudo bash infra/mailserver/vps/setup.sh` again. It installs restic, generates `BACKUP_PASSWORD`, connects to the bucket and installs the daily run (02:30 UTC, `/etc/cron.d/mailvolt-mail-backup`, log in `/var/log/mailvolt-mail-backup.log`).
+5. **Copy `BACKUP_PASSWORD` to a password manager.** It is the encryption key. It is not in the backup, so if the server is lost and the password with it, nobody can read the backup.
+6. Run `sudo infra/mailserver/vps/backup.sh` once and then `--check`. Do a test restore (below) before campaigns start: a backup nobody has restored is not yet a backup.
+
+| Command | What it does |
+|---|---|
+| `backup.sh` | Back up now, then remove snapshots older than `BACKUP_KEEP_DAYS` (default 14 days) |
+| `backup.sh --list` | Show the snapshots in the bucket |
+| `backup.sh --check` | Verify the repository; fails when the newest snapshot is older than 36 hours |
+| `backup.sh --restore latest /srv/restore` | Copy a snapshot into a new, empty directory. It never writes over live mail |
+
+- A run stops without uploading when the database dump is incomplete. If `BACKUP_ALERT_WEBHOOK_URL` is set, a failed nightly run sends one JSON POST there (`event: mail_backup.failed`). Without it a failure is only in the log, so look at the log or run `--check`.
+- **Not in the backup, on purpose:** DKIM private keys (export them again from the panel with `dkim:export`), the TLS certificate (certbot issues a new one) and `.env`.
+- The panel has its own database backup (`deploy/backup.sh`, see `docs/DEPLOY_PANEL.md`). It writes to the panel server only and is not sent to Backblaze by this script.
+
+**Bringing back a lost mail server:**
+
+1. New VPS, same hostnames and reverse DNS, the repository, and a `.env` with the same `BACKUP_*` values (including the saved `BACKUP_PASSWORD`). Run `setup.sh`.
+2. `backup.sh --restore latest /srv/restore`
+3. Stop the mail server, copy the mail back and load the database:
+   ```
+   C="docker compose -f infra/mailserver/vps/docker-compose.yml --env-file infra/mailserver/vps/.env --profile pgsql"
+   $C stop mailserver
+   cp -a /srv/restore/srv/mailserver/vmail/. /srv/mailserver/vmail/ && chown -R 5000:5000 /srv/mailserver/vmail
+   $C exec -T maildb psql -q -v ON_ERROR_STOP=1 -U maildb_admin -d mailserver < /srv/restore/srv/mailserver/backup/maildb.sql
+   ```
+   With `MAILDB_DRIVER=mysql`: `--profile mysql`, and load with `$C exec -T -e MYSQL_PWD=<MAILDB_PASSWORD> maildb-mysql mysql -uroot mailserver < …/maildb.sql`.
+4. Run `setup.sh` once more (on PostgreSQL the dump recreates the tables, so the roles' permissions must be granted again; this also starts the mail server).
+5. Export the DKIM keys from the panel again, update the mail server's secret in the panel if the database password changed, then run the panel's Health check and server check.
+
+`bash infra/mailserver/check-backup.sh` runs the script on a development machine against a local S3 stand-in (33 checks). It does not talk to Backblaze.
+
 ## Operational notes
 
 - **Dovecot slows logins after failed passwords.** The delay applies per client IP and reaches about 15 seconds. The panel's sending engine connects from one IP, so a single mailbox with a wrong stored password slows logins for all of them. The sending engine's auth timeout must stay above about 20 seconds, and the cause should be fixed rather than retried.

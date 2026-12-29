@@ -5,7 +5,7 @@
 #
 # It installs Docker, the firewall, automatic security updates and certbot, gets the TLS certificate,
 # starts the mailbox database (PostgreSQL, or MySQL with MAILDB_DRIVER=mysql) and the mail server (Postfix + Dovecot + OpenDKIM), creates least-privilege
-# database roles, and checks what it can: outbound port 25, the hostname, reverse DNS for every sending IP.
+# database roles, sets up the daily backup to Backblaze B2 (when the BACKUP_* settings are filled in), and checks what it can: outbound port 25, the hostname, reverse DNS for every sending IP.
 # Safe to run again: every step checks before it changes anything.
 set -euo pipefail
 
@@ -53,7 +53,7 @@ done
 say "Packages: Docker, firewall, automatic security updates, certbot, DNS tools"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq docker.io docker-compose-v2 ufw unattended-upgrades certbot dnsutils openssl ca-certificates >/dev/null
+apt-get install -y -qq docker.io docker-compose-v2 ufw unattended-upgrades certbot dnsutils openssl ca-certificates restic curl cron >/dev/null
 systemctl enable --now docker >/dev/null
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null
 ok "installed"
@@ -153,6 +153,33 @@ for _ in $(seq 1 30); do
   [[ "$st" == healthy ]] && break; sleep 3
 done
 [[ "${st:-}" == healthy ]] && ok "running and healthy" || die "not healthy: see  ${COMPOSE[*]} logs mailserver"
+
+# ---- Daily off-site backup ----
+say "Backups (Backblaze B2)"
+if [[ -z "${BACKUP_BUCKET:-}" ]]; then
+  rm -f /etc/cron.d/mailvolt-mail-backup
+  warn "no off-site backup: set the BACKUP_* lines in $ENV_FILE and run this script again before real mail is sent"
+else
+  [[ -n "${BACKUP_S3_ENDPOINT:-}" && -n "${BACKUP_KEY_ID:-}" && -n "${BACKUP_APP_KEY:-}" ]] || die "BACKUP_BUCKET is set: BACKUP_S3_ENDPOINT, BACKUP_KEY_ID and BACKUP_APP_KEY are needed too"
+  if [[ -z "${BACKUP_PASSWORD:-}" ]]; then
+    BACKUP_PASSWORD="$(gen)"
+    # Written back to .env whether or not the line exists: a password that changes on every run would make every backup unreadable.
+    if grep -q '^BACKUP_PASSWORD=' "$ENV_FILE"; then sed -i "s|^BACKUP_PASSWORD=.*|BACKUP_PASSWORD=$BACKUP_PASSWORD|" "$ENV_FILE"
+    else printf '\nBACKUP_PASSWORD=%s\n' "$BACKUP_PASSWORD" >> "$ENV_FILE"; fi
+    ok "generated BACKUP_PASSWORD (saved in $ENV_FILE)"
+    NEW_BACKUP_PASSWORD=1
+  fi
+  chmod +x "$HERE/backup.sh"
+  if "$HERE/backup.sh" --init >/dev/null 2>&1; then ok "bucket reachable, repository ready"
+  else warn "could not reach the backup bucket: run  $HERE/backup.sh --init  to see why"; fi
+  cat > /etc/cron.d/mailvolt-mail-backup <<CRON
+# Daily mail backup to Backblaze B2 (02:30 UTC). Written by setup.sh.
+30 2 * * * root $HERE/backup.sh >> /var/log/mailvolt-mail-backup.log 2>&1
+CRON
+  chmod 644 /etc/cron.d/mailvolt-mail-backup
+  ok "daily at 02:30 UTC, log in /var/log/mailvolt-mail-backup.log. Run it once now:  $HERE/backup.sh"
+  [[ -z "${NEW_BACKUP_PASSWORD:-}" ]] || warn "copy BACKUP_PASSWORD from $ENV_FILE to a password manager now: without it the backup cannot be read, and it is not in the backup"
+fi
 
 # ---- What the panel needs ----
 say "Done"

@@ -132,6 +132,13 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-29: daily mail server backup to Backblaze B2 (committed, not pushed)
+
+- New `infra/mailserver/vps/backup.sh`: database dump plus `/srv/mailserver/vmail`, encrypted by restic on the server, stored in a B2 bucket through its S3 API. 14 daily snapshots. Options `--init`, `--list`, `--check`, `--restore <snapshot> <empty directory>`.
+- `setup.sh` installs restic, curl and cron, generates `BACKUP_PASSWORD`, checks the bucket and writes `/etc/cron.d/mailvolt-mail-backup` (02:30 UTC). New `BACKUP_*` lines in `env.example`. Guide and lost-server steps in `docs/mailserver/DEPLOY.md`.
+- Check: `bash infra/mailserver/check-backup.sh` (33 of 33; local S3 stand-in, dump command replaced by a stand-in). Real `pg_dump` and `mysqldump` commands tried once on the dev databases.
+- Left: run it for real once the Backblaze bucket and key exist (first backup, `--check`, a test restore); copy `BACKUP_PASSWORD` off the server; decide whether the panel's database backup should also go to B2.
+
 ### 2026-12-29: SpamCop and PSBL are alert-only (`e3dccec`, pushed)
 - A new SpamCop or PSBL listing sends one webhook alert (`sending_ip.listed`) and never pauses the IP or blocks a resume. Spamhaus ZEN and Barracuda still pause. Both APIs, with tests; panel pill shows "(alert only)".
 - Files: `apps/api/src/lib/blocklists.ts`, `services/alerts.ts`, `services/reputation.ts`, `services/sendingIps.ts`; Laravel `Reputation.php`, `Alerts.php`, `SendingIps.php`; `ReputationChecks.vue`; tests in both.
