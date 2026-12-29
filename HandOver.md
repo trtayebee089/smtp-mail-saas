@@ -132,7 +132,7 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
-### 2026-12-29: daily mail server backup to Backblaze B2 (committed, not pushed)
+### 2026-12-29: daily mail server backup to Backblaze B2 (`3373f3a`, pushed)
 
 - New `infra/mailserver/vps/backup.sh`: database dump plus `/srv/mailserver/vmail`, encrypted by restic on the server, stored in a B2 bucket through its S3 API. 14 daily snapshots. Options `--init`, `--list`, `--check`, `--restore <snapshot> <empty directory>`.
 - `setup.sh` installs restic, curl and cron, generates `BACKUP_PASSWORD`, checks the bucket and writes `/etc/cron.d/mailvolt-mail-backup` (02:30 UTC). New `BACKUP_*` lines in `env.example`. Guide and lost-server steps in `docs/mailserver/DEPLOY.md`.
