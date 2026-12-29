@@ -59,6 +59,16 @@ final class Reputation
     public const LOG_ONLY_IP_LISTS = ['dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net'];
 
     /**
+     * IP blocklists that only raise an alert: a new listing is recorded and sent to the alert address, but it does
+     * not pause the sending IP and does not block a resume. It still counts as "listed" on the Reputation page and
+     * in the go-live check (decision of 2026-12-28: Barracuda pauses, SpamCop and PSBL only alert).
+     */
+    public const ALERT_ONLY_IP_LISTS = ['bl.spamcop.net', 'psbl.surriel.com'];
+
+    /** Every list whose listing never pauses an IP and never blocks a resume. */
+    public const NON_PAUSING_IP_LISTS = [...self::LOG_ONLY_IP_LISTS, ...self::ALERT_ONLY_IP_LISTS];
+
+    /**
      * The blocklists for sending IPs. `test` is the list's always-listed entry, used to prove the list really
      * answers this resolver.
      *
@@ -70,6 +80,7 @@ final class Reputation
 
         return [
             ['name' => 'zen.spamhaus.org', 'test' => '2.0.0.127', 'zone' => $key !== '' ? "$key.zen.dq.spamhaus.net" : 'zen.spamhaus.org'],
+            // Alert only (ALERT_ONLY_IP_LISTS): SpamCop and PSBL. A listing sends an alert and never pauses the IP.
             ['name' => 'bl.spamcop.net', 'test' => '2.0.0.127', 'zone' => 'bl.spamcop.net'],
             ['name' => 'b.barracudacentral.org', 'test' => '2.0.0.127', 'zone' => 'b.barracudacentral.org'],
             ['name' => 'psbl.surriel.com', 'test' => '2.0.0.127', 'zone' => 'psbl.surriel.com'],
@@ -317,7 +328,7 @@ final class Reputation
     public static function checkIpReputation(string $orgId, string $ipId, ?ReputationLookup $lookup = null): array
     {
         $lookup ??= self::systemLookup();
-        $ip = DB::table('sending_ips')->where('id', $ipId)->where('org_id', $orgId)->first(['id', 'ip', 'expected_ptr']);
+        $ip = DB::table('sending_ips')->where('id', $ipId)->where('org_id', $orgId)->first(['id', 'ip', 'expected_ptr', 'provider_id']);
         if (! $ip) {
             throw ApiError::notFound('Sending IP');
         }
@@ -327,10 +338,18 @@ final class Reputation
             'ptr_actual' => json_encode($ptr['names'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'fcrdns_ok' => $ptr['fcrdns'], 'last_checked_at' => now(),
         ]);
         $transitions = self::record($orgId, 'ip', $ip->ip, $results);
+        // Lists that only alert: one message for all of this check's new listings, and the IP keeps sending.
+        $alertLists = array_values(array_map(fn ($t) => $t['list'], array_filter($transitions, fn ($t) => $t['event'] === 'listed' && in_array($t['list'], self::ALERT_ONLY_IP_LISTS, true))));
+        $alerted = $alertLists ? Alerts::sendingIpListed($orgId, [
+            'id' => $ipId, 'ip' => $ip->ip, 'listedOn' => $alertLists,
+            'provider' => $ip->provider_id ? DB::table('providers')->where('id', $ip->provider_id)->value('name') : null,
+        ]) : 'off';
+        $alertAction = ['sent' => 'alert sent', 'off' => 'alert not sent: no alert address is set', 'failed' => 'alert could not be delivered'][$alerted].' (this list never pauses an IP)';
         foreach ($transitions as $t) {
             // A listed IP is paused where it is: its mail is never moved to another IP, and nothing un-pauses it.
             $action = in_array($t['list'], self::LOG_ONLY_IP_LISTS, true) ? 'logged only (this list never pauses an IP)'
-                : ($t['event'] === 'listed' ? SendingIps::autoPauseListedIp($orgId, $ipId, $t['list']) : 'none (resume manually)');
+                : (in_array($t['list'], self::ALERT_ONLY_IP_LISTS, true) ? ($t['event'] === 'listed' ? $alertAction : 'none')
+                : ($t['event'] === 'listed' ? SendingIps::autoPauseListedIp($orgId, $ipId, $t['list']) : 'none (resume manually)'));
             self::event($orgId, 'ip', $ip->ip, $t, $action);
         }
 
@@ -383,6 +402,7 @@ final class Reputation
                 $row['checked_at'] = self::pgJsonTime($c->checked_at);
             } else {
                 $row['logOnly'] = in_array($c->list, self::LOG_ONLY_IP_LISTS, true);
+                $row['alertOnly'] = in_array($c->list, self::ALERT_ONLY_IP_LISTS, true);
             }
             $checks[$c->target_type][strtolower($c->target)][] = $row;
         }

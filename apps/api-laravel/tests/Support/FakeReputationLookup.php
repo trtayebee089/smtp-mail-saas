@@ -36,12 +36,15 @@ final class FakeReputationLookup implements ReputationLookup
         return new self(fn (string $n) => $all[$n] ?? [], fn (string $ip) => $ptr[$ip] ?? []);
     }
 
-    /** Lists exactly one IP on every IP blocklist; no PTR records. */
-    public static function listing(string $listedIp): self
+    /**
+     * Lists exactly one IP on every list that pauses (Spamhaus, Barracuda) and on the log-only ones; `$only` narrows
+     * it to the lists whose name matches. No PTR records.
+     */
+    public static function listing(string $listedIp, string $only = '/spamhaus|barracuda|uceprotect/'): self
     {
         $key = implode('.', array_reverse(explode('.', $listedIp))).'.';
 
-        return new self(fn (string $n) => str_starts_with($n, '2.0.0.127.') || str_starts_with($n, $key) ? ['127.0.0.2'] : [], fn () => []);
+        return new self(fn (string $n) => str_starts_with($n, '2.0.0.127.') || (str_starts_with($n, $key) && preg_match($only, $n)) ? ['127.0.0.2'] : [], fn () => []);
     }
 
     /** Lists one IP on the two UCEPROTECT network lists only (the log-only lists). */

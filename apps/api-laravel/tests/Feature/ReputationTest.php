@@ -191,7 +191,7 @@ class ReputationTest extends MailOpsTestCase
         $this->assertSame([$ip, '192.0.2.10', ['mta1.mail.example'], true, null], [$o['ips'][0]['id'], $o['ips'][0]['ip'], $o['ips'][0]['ptr_actual'], $o['ips'][0]['fcrdns_ok'], $o['ips'][0]['provider']]);
         $this->assertSame(['b.barracudacentral.org', 'bl.spamcop.net', 'dnsbl-2.uceprotect.net', 'dnsbl-3.uceprotect.net', 'psbl.surriel.com', 'zen.spamhaus.org'], array_column($o['ips'][0]['checks'], 'list'));
         $this->assertSame([false, false, true, true, false, false], array_column($o['ips'][0]['checks'], 'logOnly'));
-        $this->assertSame(['list' => 'bl.spamcop.net', 'status' => 'listed', 'response' => 'SpamCop: 127.0.0.2', 'logOnly' => false], $o['ips'][0]['checks'][1]);
+        $this->assertSame(['list' => 'bl.spamcop.net', 'status' => 'listed', 'response' => 'SpamCop: 127.0.0.2', 'logOnly' => false, 'alertOnly' => true], $o['ips'][0]['checks'][1]);
         $this->assertSame(['listed.example', 'quiet.example'], array_column($o['domains'], 'name'));
         $this->assertSame($d, $o['domains'][0]['id']);
         $this->assertSame(['list', 'status', 'response', 'checked_at'], array_keys($o['domains'][0]['checks'][0]));
@@ -199,7 +199,7 @@ class ReputationTest extends MailOpsTestCase
         $this->assertCount(2, $o['events']);
         $this->assertSame(['id', 'org_id', 'target_type', 'target', 'list', 'event', 'response', 'action_taken', 'created_at'], array_keys($o['events'][0]));
         $this->assertIsInt($o['events'][0]['id']);
-        $this->assertEqualsCanonicalizing(['paused 0 mailbox(es)', 'alert only'], array_column($o['events'], 'action_taken'));
+        $this->assertEqualsCanonicalizing(['paused 0 mailbox(es)', 'alert not sent: no alert address is set (this list never pauses an IP)'], array_column($o['events'], 'action_taken'));
 
         config(['mailinfra.reputation.spamhaus_dqs_key' => 'abc123']);
         $viewer->getJson('/api/reputation')->assertOk()->assertJsonPath('note', null);

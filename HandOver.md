@@ -132,9 +132,28 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-29: SpamCop and PSBL are alert-only (committed, not pushed)
+- A new SpamCop or PSBL listing sends one webhook alert (`sending_ip.listed`) and never pauses the IP or blocks a resume. Spamhaus ZEN and Barracuda still pause. Both APIs, with tests; panel pill shows "(alert only)".
+- Files: `apps/api/src/lib/blocklists.ts`, `services/alerts.ts`, `services/reputation.ts`, `services/sendingIps.ts`; Laravel `Reputation.php`, `Alerts.php`, `SendingIps.php`; `ReputationChecks.vue`; tests in both.
+- Tests: Fastify 180 pass (no `mta.test.ts`), Laravel 295 pass and 1 skipped, typechecks clean. Pill not viewed in the browser.
+- Left: the alert needs `ALERT_WEBHOOK_URL` set on the server; the daily backup to Backblaze B2 is still not built.
+
+### 2026-12-28: Oliul's final pilot plan, on a new tab of the hosting doc (no code change)
+- Plan: 50 mailboxes on 10 domains (5 each), 3 IPs (2 active, 1 warm spare) on one OVH VPS-2 in London (Erith), limit 35 a day, no paid Spamhaus (daily manual check), backups to Backblaze B2, server names and unsubscribe links on a separate domain.
+- The Google Doc has a new tab "Final plan (28 Dec)"; Tab 1 is unchanged.
+- Left to build before campaigns: SpamCop and PSBL as alert only (today they pause an IP), and the daily backup to Backblaze B2 with a restore test.
+- Nothing bought. The OVH order, the service domain and the 5 sending domains are the user's purchases.
+
+### 2026-12-28: OVH out of stock; doc updated with live prices and links (no code change)
+
+- OVH VPS (all models, all locations) were out of stock; Kimsufi too. The first pilot purchase waits for stock or for Oliul to pick a fallback.
+- Prices re-read: OVH VPS-2 $10.00 a month with no commitment, Additional IPv4 $2.39 each (up to 16 per VPS), Hostinger KVM 1 $83.88 first year. Spamhaus needs a paid subscription. Details in CLAUDE.md section 1.
+- The Google Doc now has the status, a link to each price page and a fallback section.
+- Later the same day the doc also got deployment and management sections (two servers, both installs, IP pool, daily tasks, blocklisted IP, backups).
+
 ### 2026-12-26: hosting Google Doc updated (no code change, not committed yet)
 
-- The doc's "Pilot plan and next steps" section was rewritten with Oliul's decisions (one OVH server, 5 IPs, 35 emails a day, warm-up through Instantly only, manual move to the spare) and the OVH findings (port 25, Local Zones, reverse DNS, prices). Later the whole doc was replaced by one final version, "MailVolt pilot: hosting plan and costs": the OVH plan, costs (about €18 a month at OVH plus $83.88 first year for the Hostinger KVM 1), steps, open points, the hosts ruled out and the competitor table. The Hetzner price tables and setup totals were removed (still in the doc's version history).
+- The doc's "Pilot plan and next steps" section was rewritten with Oliul's decisions (one OVH server, 5 IPs, 35 emails a day, warm-up through Instantly only, manual move to the spare) and the OVH findings (port 25, Local Zones, reverse DNS, prices). Later the whole doc was replaced by one final version, "MailVolt pilot: hosting plan and costs": the OVH plan, costs (about €18 a month at OVH plus $83.88 first year for the Hostinger KVM 1), steps, open points, the hosts ruled out and the competitor table. The Hetzner price tables and setup totals were removed (still in the doc's version history). Later the same day (not committed yet) it was rewritten again as a deployment purchase list, "MailVolt pilot: what to buy for deployment": three stages (1: OVH VPS-2 monthly €9.99, test; 2: 1 extra IP €2.00, Hostinger KVM 1 $83.88, backup storage, Spamhaus key; 3: 3 more IPs €6.00, 5 new domains), cost by stage, what not to buy, steps and open points. The competitor table and IP growth table were removed (kept in the doc's version history).
 
 ### 2026-12-25: log-only blocklists (`f90f3ed`, pushed)
 

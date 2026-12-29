@@ -187,8 +187,8 @@ class SendingIpsTest extends MailOpsTestCase
         $this->assertNotNull($row->paused_at);
         $this->assertMatchesRegularExpression('/Listed on/', $row->paused_reason);
         $this->assertMatchesRegularExpression('/paused this IP/', DB::table('reputation_events')->where('target', '203.0.113.10')->where('event', 'listed')->orderBy('id')->value('action_taken'));
-        // Listed on four lists at once: paused once, the other three say so.
-        $this->assertSame(3, DB::table('reputation_events')->where('target', '203.0.113.10')->where('action_taken', 'already paused')->count());
+        // Listed on the two pausing lists at once: paused once, the other says so.
+        $this->assertSame(1, DB::table('reputation_events')->where('target', '203.0.113.10')->where('action_taken', 'already paused')->count());
         $this->assertSame(1, DB::table('audit_logs')->where('action', 'sending_ip.pause')->count());
         $this->assertSame([['ip' => '203.0.113.10', 'paused_reason' => $row->paused_reason, 'domains' => 1]], SendingIps::pausedSendingIps($this->orgId));
 
@@ -267,7 +267,7 @@ class SendingIpsTest extends MailOpsTestCase
             $this->assertSame('sending_ip.paused', $b['event']);
             $this->assertSame('203.0.113.10', $b['ip']);
             $this->assertSame('Own MTA', $b['provider']);
-            $this->assertSame(['b.barracudacentral.org', 'bl.spamcop.net', 'psbl.surriel.com', 'zen.spamhaus.org'], $b['listedOn']);
+            $this->assertSame(['b.barracudacentral.org', 'zen.spamhaus.org'], $b['listedOn']);
             $this->assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/', $b['pausedAt']);
             $this->assertMatchesRegularExpression('/203\.0\.113\.10.*Own MTA.*paused automatically.*zen\.spamhaus\.org/', $b['text']);
 
@@ -284,6 +284,45 @@ class SendingIpsTest extends MailOpsTestCase
         $this->assertSame('already paused', SendingIps::autoPauseListedIp($this->orgId, $x['ip1'], 'zen.spamhaus.org'));
         Http::assertSentCount(1);
         $this->assertSame(1, DB::table('audit_logs')->where('action', 'sending_ip.alert_sent')->count());
+    }
+
+    public function test_a_spamcop_or_psbl_listing_sends_one_alert_and_never_pauses_or_blocks_a_resume(): void
+    {
+        $x = $this->mta();
+        config(['mailinfra.alert_webhook_url' => self::HOOK]);
+        Http::fake([self::HOOK => Http::response('ok', 200)]);
+        $r = Reputation::checkIpReputation($this->orgId, $x['ip1'], FakeReputationLookup::listing('203.0.113.10', '/spamcop|psbl/'));
+        $lists = array_column($r['transitions'], 'list');
+        sort($lists);
+        $this->assertSame(['bl.spamcop.net', 'psbl.surriel.com'], $lists);
+        $this->assertNull(DB::table('sending_ips')->where('id', $x['ip1'])->value('paused_at'));
+
+        Http::assertSentCount(1);
+        Http::assertSent(function (HttpRequest $req) {
+            $b = $req->data();
+            $this->assertSame(['event', 'ip', 'provider', 'listedOn', 'text'], array_keys($b));
+            $this->assertSame(['sending_ip.listed', '203.0.113.10', 'Own MTA', ['bl.spamcop.net', 'psbl.surriel.com']], [$b['event'], $b['ip'], $b['provider'], $b['listedOn']]);
+            $this->assertMatchesRegularExpression('/203\.0\.113\.10.*now listed on bl\.spamcop\.net, psbl\.surriel\.com.*not paused/', $b['text']);
+
+            return true;
+        });
+        $this->assertEquals(['event' => 'sending_ip.listed', 'ip' => '203.0.113.10', 'channel' => 'webhook'], $this->audit('sending_ip.alert_sent'));
+        $this->assertSame(['alert sent (this list never pauses an IP)', 'alert sent (this list never pauses an IP)'],
+            DB::table('reputation_events')->where('target', '203.0.113.10')->where('event', 'listed')->pluck('action_taken')->all());
+
+        // Still listed at the next check: no second alert. A pause by hand can be lifted while it is listed there.
+        Reputation::checkIpReputation($this->orgId, $x['ip1'], FakeReputationLookup::listing('203.0.113.10', '/spamcop|psbl/'));
+        Http::assertSentCount(1);
+        SendingIps::setSendingIpPaused($this->owner(), $x['ip1'], true, 'checking the cause');
+        $this->assertFalse(SendingIps::setSendingIpPaused($this->owner(), $x['ip1'], false, '')['paused']);
+
+        // Without an alert address the listing is still recorded, and the event says no alert went out.
+        config(['mailinfra.alert_webhook_url' => '']);
+        Reputation::checkIpReputation($this->orgId, $x['ip1'], FakeReputationLookup::listing('198.51.100.99'));
+        Reputation::checkIpReputation($this->orgId, $x['ip1'], FakeReputationLookup::listing('203.0.113.10', '/spamcop/'));
+        $this->assertSame('alert not sent: no alert address is set (this list never pauses an IP)',
+            DB::table('reputation_events')->where('target', '203.0.113.10')->where('event', 'listed')->orderByDesc('id')->value('action_taken'));
+        $this->assertNull(DB::table('sending_ips')->where('id', $x['ip1'])->value('paused_at'));
     }
 
     public function test_a_pause_by_hand_and_an_empty_webhook_send_nothing(): void
@@ -372,10 +411,10 @@ class SendingIpsTest extends MailOpsTestCase
         $owner->patchJson("/api/providers/{$x['p']}/sending-pool", ['size' => 5])->assertStatus(400)->assertJsonPath('error', 'validation_error');
         $owner->patchJson("/api/providers/{$x['p']}/sending-pool", ['size' => '2'])->assertStatus(400);
 
-        DB::table('reputation_checks')->insert(['org_id' => $this->orgId, 'target_type' => 'ip', 'target' => '203.0.113.11', 'list' => 'bl.spamcop.net', 'status' => 'listed']);
+        DB::table('reputation_checks')->insert(['org_id' => $this->orgId, 'target_type' => 'ip', 'target' => '203.0.113.11', 'list' => 'b.barracudacentral.org', 'status' => 'listed']);
         $list = $owner->getJson("/api/providers/{$x['p']}/sending-ips")->assertOk()
             ->assertJsonPath('poolSize', 2)->assertJsonPath('maxPoolSize', 4)->assertJsonPath('unboundDomains', 1)
-            ->assertJsonPath('ips.1.listed_on', ['bl.spamcop.net'])->assertJsonPath('ips.0.listed_on', [])
+            ->assertJsonPath('ips.1.listed_on', ['b.barracudacentral.org'])->assertJsonPath('ips.0.listed_on', [])
             ->assertJsonPath('ips.2.active', false)->assertJsonPath('ips.2.transport', 'ip3')->assertJsonPath('ips.2.expected_ptr', 'mail3.example.com')
             ->assertJsonPath('ips.2.notes', null)->assertJsonPath('ips.0.domain_count', 0)->assertJsonPath('ips.0.fcrdns_ok', null)
             ->assertJsonPath('spf.name', '_spf.mail.example')->json();
@@ -402,7 +441,7 @@ class SendingIpsTest extends MailOpsTestCase
         $owner->postJson("/api/sending-ips/{$x['ip1']}/resume")->assertOk()->assertExactJson(['ip' => '203.0.113.10', 'paused' => false, 'pushed' => true]);
         $owner->postJson("/api/sending-ips/{$x['ip2']}/pause", ['reason' => 'Listed, looking into it'])->assertOk();
         $owner->postJson("/api/sending-ips/{$x['ip2']}/resume")->assertStatus(400)
-            ->assertJsonPath('message', '203.0.113.11 is still listed on bl.spamcop.net. Fix the cause and get it delisted before resuming.');
+            ->assertJsonPath('message', '203.0.113.11 is still listed on b.barracudacentral.org. Fix the cause and get it delisted before resuming.');
         $this->assertNotNull(DB::table('sending_ips')->where('id', $x['ip2'])->value('paused_at'));
         // The pool of the domain did not change when one of its IPs was paused.
         $this->assertSame(['203.0.113.10', '203.0.113.11'], $this->pool($d));

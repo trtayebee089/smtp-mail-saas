@@ -24,21 +24,12 @@ export type SendingIpPausedAlert = {
   pushed?: boolean;
 };
 
-/**
- * Tell the owner that a sending IP was paused automatically. Called once per pause, by the code that did the pause
- * (autoPauseListedIp); it is not called when the IP was already paused.
- */
-export async function sendingIpPausedAlert(orgId: string, p: SendingIpPausedAlert): Promise<'off' | 'sent' | 'failed'> {
+/** One POST to the alert address. Never throws: the outcome goes to the audit log, without the address. */
+async function deliver(orgId: string, body: Record<string, unknown> & { event: string; ip: string }, id: string): Promise<'off' | 'sent' | 'failed'> {
   const url = config.ALERT_WEBHOOK_URL;
   if (!url) return 'off';
-  const lists = p.listedOn.join(', ');
-  const where = p.provider ? ` on mail server ${p.provider}` : '';
-  const text = p.pushed === false
-    ? `Sending IP ${p.ip}${where} is listed on ${lists} and was paused in the panel, but the mail server could not be reached: pause it again from the panel.`
-    : `Sending IP ${p.ip}${where} was paused automatically because it is listed on ${lists}; its mail waits in the queue until an owner resumes it.`;
-  const body = { event: 'sending_ip.paused', ip: p.ip, provider: p.provider, listedOn: p.listedOn, pausedAt: p.pausedAt, text };
-  const target = { type: 'sending_ip', id: p.id };
-  const meta = { event: 'sending_ip.paused', ip: p.ip, channel: 'webhook' };
+  const target = { type: 'sending_ip', id };
+  const meta = { event: body.event, ip: body.ip, channel: 'webhook' };
   let error: string | null = null;
   try {
     const res = await fetch(url, {
@@ -58,11 +49,34 @@ export async function sendingIpPausedAlert(orgId: string, p: SendingIpPausedAler
       return 'sent';
     }
     // eslint-disable-next-line no-console
-    console.warn(JSON.stringify({ t: new Date().toISOString(), level: 'warn', msg: 'sending IP pause alert was not delivered', ip: p.ip, error }));
+    console.warn(JSON.stringify({ t: new Date().toISOString(), level: 'warn', msg: 'sending IP alert was not delivered', event: body.event, ip: body.ip, error }));
     await audit(systemActor(orgId), 'sending_ip.alert_failed', target, { ...meta, error });
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.warn(JSON.stringify({ t: new Date().toISOString(), level: 'warn', msg: 'sending IP pause alert could not be recorded', ip: p.ip, error: (e as Error)?.name ?? 'Error' }));
+    console.warn(JSON.stringify({ t: new Date().toISOString(), level: 'warn', msg: 'sending IP alert could not be recorded', event: body.event, ip: body.ip, error: (e as Error)?.name ?? 'Error' }));
   }
   return error ? 'failed' : 'sent';
+}
+
+/**
+ * Tell the owner that a sending IP was paused automatically. Called once per pause, by the code that did the pause
+ * (autoPauseListedIp); it is not called when the IP was already paused.
+ */
+export async function sendingIpPausedAlert(orgId: string, p: SendingIpPausedAlert): Promise<'off' | 'sent' | 'failed'> {
+  const lists = p.listedOn.join(', ');
+  const where = p.provider ? ` on mail server ${p.provider}` : '';
+  const text = p.pushed === false
+    ? `Sending IP ${p.ip}${where} is listed on ${lists} and was paused in the panel, but the mail server could not be reached: pause it again from the panel.`
+    : `Sending IP ${p.ip}${where} was paused automatically because it is listed on ${lists}; its mail waits in the queue until an owner resumes it.`;
+  return deliver(orgId, { event: 'sending_ip.paused', ip: p.ip, provider: p.provider, listedOn: p.listedOn, pausedAt: p.pausedAt, text }, p.id);
+}
+
+/**
+ * Tell the owner that a sending IP is newly on a list that only alerts (ALERT_ONLY_IP_LISTS). The IP is not paused.
+ * Called once per check that finds new listings, with all of them.
+ */
+export async function sendingIpListedAlert(orgId: string, p: { id: string; ip: string; provider: string | null; listedOn: string[] }): Promise<'off' | 'sent' | 'failed'> {
+  const where = p.provider ? ` on mail server ${p.provider}` : '';
+  const text = `Sending IP ${p.ip}${where} is now listed on ${p.listedOn.join(', ')}. It was not paused and keeps sending: check the cause, and pause it from the panel if needed.`;
+  return deliver(orgId, { event: 'sending_ip.listed', ip: p.ip, provider: p.provider, listedOn: p.listedOn, text }, p.id);
 }

@@ -68,7 +68,7 @@ final class SendingIps
             return $out;
         }
         $rows = DB::table('reputation_checks')->where('org_id', $orgId)->where('target_type', 'ip')->where('status', 'listed')
-            ->whereIn('target', $ips)->when($actionableOnly, fn ($q) => $q->whereNotIn('list', Reputation::LOG_ONLY_IP_LISTS))
+            ->whereIn('target', $ips)->when($actionableOnly, fn ($q) => $q->whereNotIn('list', Reputation::NON_PAUSING_IP_LISTS))
             ->orderBy('list')->get(['target', 'list']);
         foreach ($rows as $r) {
             $out[$r->target][] = $r->list;

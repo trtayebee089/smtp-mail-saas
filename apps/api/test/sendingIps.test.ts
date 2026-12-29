@@ -243,8 +243,9 @@ describe('pausing a sending IP', () => {
 });
 
 describe('alert when a sending IP is paused automatically', () => {
-  const lookupListing = (listedIp: string): Lookup => ({
-    a: async (name) => (name.startsWith('2.0.0.127.') || name.startsWith(listedIp.split('.').reverse().join('.') + '.') ? ['127.0.0.2'] : []),
+  /** Listed on every list that pauses (Spamhaus, Barracuda) and on the log-only ones; `only` narrows it to matching lists. */
+  const lookupListing = (listedIp: string, only: RegExp = /spamhaus|barracuda|uceprotect/): Lookup => ({
+    a: async (name) => (name.startsWith('2.0.0.127.') || (name.startsWith(listedIp.split('.').reverse().join('.') + '.') && only.test(name)) ? ['127.0.0.2'] : []),
     reverse: async () => [],
   });
   const audits = async (action: string) => (await q(`SELECT metadata FROM audit_logs WHERE action=$1 ORDER BY id`, [action])).map((r) => r.metadata);
@@ -279,14 +280,14 @@ describe('alert when a sending IP is paused automatically', () => {
     expect(Object.keys(received[0].body)).toEqual(['event', 'ip', 'provider', 'listedOn', 'pausedAt', 'text']);
     expect(received[0].body).toMatchObject({
       event: 'sending_ip.paused', ip: '203.0.113.10', provider: 'Own MTA',
-      listedOn: ['b.barracudacentral.org', 'bl.spamcop.net', 'psbl.surriel.com', 'zen.spamhaus.org'],
+      listedOn: ['b.barracudacentral.org', 'zen.spamhaus.org'],
       pausedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
       text: expect.stringMatching(/203\.0\.113\.10.*Own MTA.*paused automatically.*zen\.spamhaus\.org/),
     });
     expect(await audits('sending_ip.alert_sent')).toEqual([{ event: 'sending_ip.paused', ip: '203.0.113.10', channel: 'webhook' }]);
     expect(await audits('sending_ip.alert_failed')).toEqual([]);
-    // Four lists at once: paused once, the other three find it already paused.
-    expect((await q(`SELECT 1 FROM reputation_events WHERE action_taken='already paused'`)).length).toBe(3);
+    // Two pausing lists at once: paused once, the other finds it already paused.
+    expect((await q(`SELECT 1 FROM reputation_events WHERE action_taken='already paused'`)).length).toBe(1);
 
     // Checked again while listed, delisted, listed again: still the same pause, so no second alert.
     await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10'));
@@ -295,6 +296,37 @@ describe('alert when a sending IP is paused automatically', () => {
     expect(await autoPauseListedIp(orgId, ip1.id, 'zen.spamhaus.org')).toBe('already paused');
     expect(received).toHaveLength(1);
     expect(await audits('sending_ip.alert_sent')).toHaveLength(1);
+  });
+
+  it('a SpamCop or PSBL listing sends one alert and never pauses the IP or blocks a resume', async () => {
+    const { owner, ip1 } = await setup();
+    config.ALERT_WEBHOOK_URL = await hook();
+    const r = await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10', /spamcop|psbl/));
+    expect(r.transitions.map((t) => t.list).sort()).toEqual(['bl.spamcop.net', 'psbl.surriel.com']);
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeNull();
+    expect(received).toHaveLength(1);
+    expect(Object.keys(received[0].body)).toEqual(['event', 'ip', 'provider', 'listedOn', 'text']);
+    expect(received[0].body).toMatchObject({
+      event: 'sending_ip.listed', ip: '203.0.113.10', provider: 'Own MTA', listedOn: ['bl.spamcop.net', 'psbl.surriel.com'],
+      text: expect.stringMatching(/203\.0\.113\.10.*now listed on bl\.spamcop\.net, psbl\.surriel\.com.*not paused/),
+    });
+    expect(await audits('sending_ip.alert_sent')).toEqual([{ event: 'sending_ip.listed', ip: '203.0.113.10', channel: 'webhook' }]);
+    const ev = await q(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.10' AND event='listed'`);
+    expect(ev.map((e: any) => e.action_taken)).toEqual(['alert sent (this list never pauses an IP)', 'alert sent (this list never pauses an IP)']);
+
+    // Still listed at the next check: no second alert. A pause by hand can be lifted while it is listed there.
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10', /spamcop|psbl/));
+    expect(received).toHaveLength(1);
+    await setSendingIpPaused(owner, ip1.id, true, 'checking the cause');
+    expect(await setSendingIpPaused(owner, ip1.id, false, '')).toMatchObject({ paused: false });
+
+    // Without an alert address the listing is still recorded, and the event says no alert went out.
+    config.ALERT_WEBHOOK_URL = '';
+    await checkIpReputation(orgId, ip1.id, lookupListing('198.51.100.99'));
+    await checkIpReputation(orgId, ip1.id, lookupListing('203.0.113.10', /spamcop/));
+    expect((await one(`SELECT action_taken FROM reputation_events WHERE target='203.0.113.10' AND event='listed' ORDER BY id DESC LIMIT 1`))!.action_taken)
+      .toBe('alert not sent: no alert address is set (this list never pauses an IP)');
+    expect((await one(`SELECT paused_at FROM sending_ips WHERE id=$1`, [ip1.id]))!.paused_at).toBeNull();
   });
 
   it('sends nothing without a URL, and nothing for a pause by hand', async () => {

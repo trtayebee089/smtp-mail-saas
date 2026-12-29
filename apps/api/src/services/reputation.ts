@@ -5,7 +5,8 @@ import { one, q, withTx } from '../db/pool.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { audit, systemActor, type Actor } from './audit.js';
 import { autoPauseListedIp } from './sendingIps.js';
-import { LOG_ONLY_IP_LISTS, isLogOnlyList } from '../lib/blocklists.js';
+import { ALERT_ONLY_IP_LISTS, LOG_ONLY_IP_LISTS, isAlertOnlyList, isLogOnlyList } from '../lib/blocklists.js';
+import { sendingIpListedAlert } from './alerts.js';
 
 /**
  * Reputation monitoring: DNS blocklists (IP + domain) and PTR / forward-confirmed reverse DNS for sending IPs.
@@ -157,13 +158,18 @@ export async function checkDomainReputation(orgId: string, domainId: string, loo
 }
 
 export async function checkIpReputation(orgId: string, ipId: string, lookup: Lookup = systemLookup()) {
-  const ip = await one(`SELECT id, host(ip) AS ip, expected_ptr FROM sending_ips WHERE id=$1 AND org_id=$2`, [ipId, orgId]);
+  const ip = await one(`SELECT s.id, host(s.ip) AS ip, s.expected_ptr, p.name AS provider FROM sending_ips s LEFT JOIN providers p ON p.id=s.provider_id WHERE s.id=$1 AND s.org_id=$2`, [ipId, orgId]);
   if (!ip) throw notFound('Sending IP');
   const [results, ptr] = await Promise.all([checkTarget('ip', ip.ip, lookup), checkPtr(ip.ip, lookup, ip.expected_ptr)]);
   await q(`UPDATE sending_ips SET ptr_actual=$2, fcrdns_ok=$3, last_checked_at=now() WHERE id=$1`, [ipId, ptr.names, ptr.fcrdns]);
   const transitions = await record(orgId, 'ip', ip.ip, results);
+  // Lists that only alert: one message for all of this check's new listings, and the IP keeps sending.
+  const alertLists = transitions.filter((t) => t.event === 'listed' && isAlertOnlyList(t.list)).map((t) => t.list);
+  const alerted = alertLists.length ? await sendingIpListedAlert(orgId, { id: ipId, ip: ip.ip, provider: ip.provider ?? null, listedOn: alertLists }) : 'off';
+  const alertAction = { sent: 'alert sent', off: 'alert not sent: no alert address is set', failed: 'alert could not be delivered' }[alerted] + ' (this list never pauses an IP)';
   for (const t of transitions) {
     const action = isLogOnlyList(t.list) ? 'logged only (this list never pauses an IP)'
+      : isAlertOnlyList(t.list) ? (t.event === 'listed' ? alertAction : 'none')
       : t.event === 'listed' ? await autoPauseListedIp(orgId, ipId, t.list) : 'none (resume manually)';
     await q(`INSERT INTO reputation_events (org_id, target_type, target, list, event, response, action_taken) VALUES ($1,'ip',$2,$3,$4,$5,$6)`,
       [orgId, ip.ip, t.list, t.event, t.detail, action]);
@@ -185,9 +191,9 @@ export async function addSendingIp(actor: Actor, input: { ip: string; providerId
 export async function reputationOverview(orgId: string) {
   const [ips, domains, events] = await Promise.all([
     q(`SELECT s.id, host(s.ip) AS ip, s.expected_ptr, s.ptr_actual, s.fcrdns_ok, s.last_checked_at, s.notes, p.name AS provider,
-         coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response, 'logOnly', c.list = ANY($2::text[])) ORDER BY c.list) FROM reputation_checks c
+         coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response, 'logOnly', c.list = ANY($2::text[]), 'alertOnly', c.list = ANY($3::text[])) ORDER BY c.list) FROM reputation_checks c
                    WHERE c.org_id=s.org_id AND c.target_type='ip' AND c.target=host(s.ip)), '[]') AS checks
-       FROM sending_ips s LEFT JOIN providers p ON p.id=s.provider_id WHERE s.org_id=$1 ORDER BY s.ip`, [orgId, LOG_ONLY_IP_LISTS]),
+       FROM sending_ips s LEFT JOIN providers p ON p.id=s.provider_id WHERE s.org_id=$1 ORDER BY s.ip`, [orgId, LOG_ONLY_IP_LISTS, ALERT_ONLY_IP_LISTS]),
     q(`SELECT d.id, d.name, d.status,
          coalesce((SELECT json_agg(json_build_object('list', c.list, 'status', c.status, 'response', c.response, 'checked_at', c.checked_at) ORDER BY c.list) FROM reputation_checks c
                    WHERE c.org_id=d.org_id AND c.target_type='domain' AND c.target=d.name::text), '[]') AS checks

@@ -37,21 +37,49 @@ final class Alerts
      */
     public static function sendingIpPaused(string $orgId, array $p): string
     {
-        $url = self::webhookUrl();
-        if ($url === '') {
-            return 'off';
-        }
         $lists = implode(', ', $p['listedOn']);
         $where = $p['provider'] !== null && $p['provider'] !== '' ? " on mail server {$p['provider']}" : '';
         $text = ($p['pushed'] ?? true)
             ? "Sending IP {$p['ip']}$where was paused automatically because it is listed on $lists; its mail waits in the queue until an owner resumes it."
             : "Sending IP {$p['ip']}$where is listed on $lists and was paused in the panel, but the mail server could not be reached: pause it again from the panel.";
-        $body = [
+        return self::deliver($orgId, [
             'event' => 'sending_ip.paused', 'ip' => $p['ip'], 'provider' => $p['provider'],
             'listedOn' => array_values($p['listedOn']), 'pausedAt' => $p['pausedAt'], 'text' => $text,
-        ];
-        $target = ['type' => 'sending_ip', 'id' => $p['id']];
-        $meta = ['event' => 'sending_ip.paused', 'ip' => $p['ip'], 'channel' => 'webhook'];
+        ], $p['id']);
+    }
+
+    /**
+     * Tell the owner that a sending IP is newly on a list that only alerts (Reputation::ALERT_ONLY_IP_LISTS). The
+     * IP is not paused. Called once per check that finds new listings, with all of them.
+     *
+     * @param  array{id: string, ip: string, provider: ?string, listedOn: list<string>}  $p
+     * @return 'off'|'sent'|'failed'
+     */
+    public static function sendingIpListed(string $orgId, array $p): string
+    {
+        $where = $p['provider'] !== null && $p['provider'] !== '' ? " on mail server {$p['provider']}" : '';
+        $lists = implode(', ', $p['listedOn']);
+        $text = "Sending IP {$p['ip']}$where is now listed on $lists. It was not paused and keeps sending: check the cause, and pause it from the panel if needed.";
+
+        return self::deliver($orgId, [
+            'event' => 'sending_ip.listed', 'ip' => $p['ip'], 'provider' => $p['provider'], 'listedOn' => array_values($p['listedOn']), 'text' => $text,
+        ], $p['id']);
+    }
+
+    /**
+     * One POST to the alert address. Never throws: the outcome goes to the audit log, without the address.
+     *
+     * @param  array<string, mixed>  $body  with `event` and `ip`
+     * @return 'off'|'sent'|'failed'
+     */
+    private static function deliver(string $orgId, array $body, string $id): string
+    {
+        $url = self::webhookUrl();
+        if ($url === '') {
+            return 'off';
+        }
+        $target = ['type' => 'sending_ip', 'id' => $id];
+        $meta = ['event' => $body['event'], 'ip' => $body['ip'], 'channel' => 'webhook'];
         $error = null;
         try {
             $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
@@ -73,10 +101,10 @@ final class Alerts
 
                 return 'sent';
             }
-            Log::warning('Sending IP pause alert was not delivered', ['ip' => $p['ip'], 'error' => $error]);
+            Log::warning('Sending IP alert was not delivered', ['event' => $body['event'], 'ip' => $body['ip'], 'error' => $error]);
             Audit::log(Actor::system($orgId), 'sending_ip.alert_failed', $target, [...$meta, 'error' => $error]);
         } catch (Throwable $e) {
-            Log::warning('Sending IP pause alert could not be recorded', ['ip' => $p['ip'], 'error' => class_basename($e)]);
+            Log::warning('Sending IP alert could not be recorded', ['event' => $body['event'], 'ip' => $body['ip'], 'error' => class_basename($e)]);
         }
 
         return $error === null ? 'sent' : 'failed';
