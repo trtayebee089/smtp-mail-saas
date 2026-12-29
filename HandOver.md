@@ -132,6 +132,10 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-29: OVH stock re-checked (no code change)
+
+- VPS-2 is out of stock in London and everywhere except Mumbai. The approved order cannot be placed yet; Mumbai is Oliul's call. Noted in the Summary of the doc's "Final plan (28 Dec)" tab.
+
 ### 2026-12-29: daily mail server backup to Backblaze B2 (`3373f3a`, pushed)
 
 - New `infra/mailserver/vps/backup.sh`: database dump plus `/srv/mailserver/vmail`, encrypted by restic on the server, stored in a B2 bucket through its S3 API. 14 daily snapshots. Options `--init`, `--list`, `--check`, `--restore <snapshot> <empty directory>`.

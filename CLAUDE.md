@@ -89,6 +89,8 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 
 **Hosting Google Doc (2026-12-29, no code change):** the "Final plan (28 Dec)" tab now marks the SpamCop and PSBL change as done and the Backblaze backup as built but not yet run against Backblaze.
 
+**OVH stock re-checked (2026-12-29, nothing bought):** OVH's order page and stock data show VPS-2 out of stock in London (Erith) and every other location except Mumbai (`ap-south-mum`, a standard region); VPS-1 and VPS-4 are out everywhere, VPS-3 is Mumbai only. The London order Oliul approved cannot be placed yet; Mumbai would be his decision (port 25 and extra IPs there not checked). The status is in the Summary of the doc's "Final plan (28 Dec)" tab.
+
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
 - **Deployment:** not live anywhere. Needs a VPS (see section 7). The VPS kit and `deploy/install.sh` have still never run on a real server.
