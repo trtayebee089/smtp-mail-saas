@@ -132,6 +132,11 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2026-12-30: Oliul's goal to replace Maildoso by 25 January; cost of 1,000 inboxes estimated (no code change)
+
+- Goal: running by about 4 January, 2 weeks warm-up, 1 week cold tests, decide before the 25 January renewal (about $500 a month).
+- Estimate for 1,000 inboxes: about $133 to $140 a month at 25 mailboxes per IP (3 OVH VPS-2, 43 IPs), about $76 at 50 per IP; domains, Instantly and staff time not included. Details and risks in `CLAUDE.md` section 1, and on a new third tab of the hosting Google Doc, "1,000 inboxes: cost and timeline (30 Dec)".
+
 ### 2026-12-29: OVH stock re-checked (no code change)
 
 - VPS-2 is out of stock in London and everywhere except Mumbai. The approved order cannot be placed yet; Mumbai is Oliul's call. Noted in the Summary of the doc's "Final plan (28 Dec)" tab.

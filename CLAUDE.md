@@ -4,7 +4,7 @@
 > It tracks: what we are doing right now, every feature, how to run it, the decisions and rules, the blockers, and the skills and tools used.
 > **History of every change:** see the *Change log* in [HandOver.md](HandOver.md). Details: [README.md](README.md) and [docs/](docs/).
 
-_Last updated: 2026-12-29 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
+_Last updated: 2026-12-30 · active branch `mvp1/nuxt-panel` (`mvp1/milestone-1` is fast-forwarded to the same commit)_
 
 ---
 
@@ -90,6 +90,8 @@ Never put secrets here (passwords, `CREDENTIAL_KEYS`, API tokens, PATs). `.env` 
 **Hosting Google Doc (2026-12-29, no code change):** the "Final plan (28 Dec)" tab now marks the SpamCop and PSBL change as done and the Backblaze backup as built but not yet run against Backblaze.
 
 **OVH stock re-checked (2026-12-29, nothing bought):** OVH's order page and stock data show VPS-2 out of stock in London (Erith) and every other location except Mumbai (`ap-south-mum`, a standard region); VPS-1 and VPS-4 are out everywhere, VPS-3 is Mumbai only. The London order Oliul approved cannot be placed yet; Mumbai would be his decision (port 25 and extra IPs there not checked). The status is in the Summary of the doc's "Final plan (28 Dec)" tab.
+
+**Oliul's new goal (2026-12-30, relayed by the user):** replace Maildoso (about $500 a month, 1,000 inboxes) before it renews on **25 January**: our system running by about 4 January, 2 weeks of warm-up, about 1 week of cold email tests, then decide. He also asked for the monthly cost of 1,000 inboxes on our own system. Claude's estimate from the prices read on 28 December (not a quote): at the pilot's 25 mailboxes per IP, 40 active IPs and 3 spares on 3 OVH VPS-2 = about $126 a month, plus Hostinger ($6.99 a month in year one, $12.99 after) and Backblaze under $1: about **$133 to $140 a month**, about $0.13 per inbox; at 50 per IP about $76. Cost per inbox stays roughly flat as it grows. Not included: domains (200 at 5 per domain; price not checked), Instantly, staff time. Risks raised with the user: no server yet (London out of stock on 29 December), the scripts have never run on a real server, Maildoso controls the DNS of the current domains so new domains would be days old, whether OVH gives 40 IPs to a new account is unverified, and the timeline has no slack. Claude's advice: run the 50-mailbox pilot on this timeline but do not plan to move all 1,000 by 25 January. The estimate, a cost-as-we-grow table, the dated timeline, the risks and the points to confirm are on a third tab of the hosting Google Doc, "1,000 inboxes: cost and timeline (30 Dec)".
 
 **In progress / open threads:**
 - **Cutover to Laravel is not done.** The Laravel API is complete and tested, but nothing has moved: the dev and deploy setup still run Fastify + Postgres, `deploy/` builds the Node image only, and no data was migrated from Postgres to MySQL (plan section 10). Until cutover both APIs must be kept in step.
