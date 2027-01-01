@@ -132,6 +132,18 @@ docs/            plan, milestone status, deploy guides
 
 Newest first. Add an entry after every piece of work: date, what changed, the commit, and what's left.
 
+### 2027-01-01: Oliul's reply recorded; domain cost added to the doc (no code change)
+- Decisions: first Linux VPS-2 in any standard OVH location; deadline 4 January, then a dedicated server (KS-5 London, then RISE-1 Frankfurt); service domain `relaycedar.com`; Maildoso domains untouched until after the pilot; new target to leave Maildoso before 25 February.
+- Hosting Google Doc, third tab: a Domains row (about 100 more, about 102 USD a month, Oliul's estimate), total now about 235 USD then 241 USD, Summary and the "Not included" note updated. The growth table and the 50-per-IP figure are still hosting only.
+- Stock: VPS-2 Linux still out everywhere; VPS-1 in Canada and Singapore, VPS-4 in Mumbai. KS-5 (plan `24sk50-v1`, mapping unconfirmed) shows stock in London; RISE-1 unavailable in Frankfurt. Kimsufi Additional IP support and the KS-5 price are not confirmed.
+- The hourly stock check is a Claude scheduled task on the user's computer (`ovh-vps2-stock-check`, Oliul's prompt, `linuxStatus` only); it runs only while the Claude app is open. Pause it once a server is ordered.
+- Left: `docs/brand/mailvolt-logo-square.png` (square logo for WhatsApp) is new and untracked; the user's purchases (Hostinger KVM 1, Backblaze).
+
+### 2027-01-01: OVH stock re-checked (no code change)
+
+- OVH stock data: VPS-1 to VPS-4 out of stock for Linux in every location, Mumbai included (Mumbai: VPS-2 with Windows only). Nothing bought. The timeline's "server ordered by 1 January" is missed unless Oliul picks a fallback host.
+- Fallback hosts checked on their own pages: OVH Public Cloud (port 25 blocked by default, support request), Vultr (blocked, ticket, not guaranteed), Akamai (some new accounts restricted, ticket for extra IPv4), netcup (terms forbid bulk mailing), Contabo (1 additional IPv4 per VPS; port 25 policy not found), RackNerd (nothing stated). None confirmed. Details in `CLAUDE.md` section 1.
+
 ### 2026-12-30: Oliul's goal to replace Maildoso by 25 January; cost of 1,000 inboxes estimated (no code change)
 
 - Goal: running by about 4 January, 2 weeks warm-up, 1 week cold tests, decide before the 25 January renewal (about $500 a month).
